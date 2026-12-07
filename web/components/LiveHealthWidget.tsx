@@ -243,6 +243,14 @@ export function LiveHealthWidget({
   const metrics = data?.sharingEnabled ? data.metrics : null;
   const heartRate = metrics?.heartRate;
 
+const heartRateStatus = heartRate
+    ? heartRate.value < 60
+      ? "Resting"
+      : heartRate.value <= 100
+        ? "Steady"
+        : "Elevated"
+    : null;
+
   // Pace heart animation slightly to real BPM when live (clamped 0.55s–1.5s)
   const pulseDurationSeconds =
     effectiveStatus === "live" && heartRate?.value
@@ -409,15 +417,16 @@ export function LiveHealthWidget({
             </p>
           )}
 
-          <div
-            role="note"
-            className="mt-3 rounded-md bg-rose-50 px-3 py-2 text-sm leading-relaxed text-rose-950 dark:bg-rose-950/30 dark:text-rose-100"
-          >
-            <span className="font-medium">A little reassurance</span>
-            <p className="mt-1">I promise he's okay.</p>
+{/* Optional secondary enabled metrics */}
+          <div className="mt-3 border-t border-zinc-100 pt-3 text-sm dark:border-zinc-800/80">
+            <p>I promise he is okay</p>
+            {heartRateStatus && (
+              <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
+                Health: {heartRateStatus}
+              </p>
+            )}
           </div>
 
-          {/* Optional secondary enabled metrics */}
           {secondaryStats.length > 0 && (
             <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 border-t border-zinc-100 pt-3 text-xs dark:border-zinc-800/80">
               {secondaryStats.map((item) => (
