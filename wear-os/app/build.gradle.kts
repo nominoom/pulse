@@ -1,20 +1,42 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val localProps = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.exists()) {
+        file.inputStream().use { load(it) }
+    }
+}
+
+fun resolveConfig(key: String, fallback: String): String {
+    val fromLocal = localProps.getProperty(key)?.trim()
+    if (!fromLocal.isNullOrEmpty()) return fromLocal
+    val fromGradle = (project.findProperty(key) as String?)?.trim()
+    if (!fromGradle.isNullOrEmpty()) return fromGradle
+    return fallback
+}
+
+val defaultApiUrl = resolveConfig("PULSE_API_BASE_URL", "https://your-site.vercel.app")
+val defaultSyncSecret = resolveConfig("PULSE_SYNC_SECRET", "")
+
 android {
-    namespace = "com.pulse.companion.wear"
+    namespace = "com.pulse.wear"
     compileSdk = 34
 
     defaultConfig {
-        // Matches android-companion applicationId so Wear OS Data Layer pairs phone & watch APKs
-        applicationId = "com.pulse.companion"
+        applicationId = "com.pulse.wear"
         minSdk = 30 // Wear OS 3+ (Google Pixel Watch 1, 2, 3)
         targetSdk = 34
-        versionCode = 200
-        versionName = "1.0.0"
+        versionCode = 300
+        versionName = "3.0.0"
+
+        buildConfigField("String", "DEFAULT_API_BASE_URL", "\"$defaultApiUrl\"")
+        buildConfigField("String", "DEFAULT_SYNC_SECRET", "\"$defaultSyncSecret\"")
     }
 
     buildTypes {
@@ -41,6 +63,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     packaging {
@@ -60,17 +83,17 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.compose.ui:ui")
 
-    // Lifecycle & Coroutines
+    // Core, Lifecycle & Coroutines
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-guava:1.9.0")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
 
-    // Android Health Services API (MeasureClient + PassiveMonitoringClient)
+    // Android Health Services API (MeasureClient + PassiveMonitoringClient directly on watch)
     implementation("androidx.health:health-services-client:1.0.0")
     implementation("com.google.guava:guava:32.1.3-android")
 
-    // Wear OS Data Layer API (relays readings to paired Pixel phone; no direct internet needed)
-    implementation("com.google.android.gms:play-services-wearable:18.2.0")
+    // Direct HTTPS upload from Pixel Watch to Vercel + AES-256-GCM encrypted preferences
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("androidx.security:security-crypto:1.1.0-alpha06")
 }

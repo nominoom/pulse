@@ -50,8 +50,12 @@ create table if not exists public.public_health_snapshot (
 alter table public.public_health_snapshot enable row level security;
 
 revoke all on table public.public_health_snapshot from anon, authenticated;
+grant all on table public.public_health_snapshot to postgres, service_role;
 
 -- Seed the singleton row in sharing-disabled state.
 insert into public.public_health_snapshot (id, sharing_enabled)
 values (1, false)
 on conflict (id) do nothing;
+
+-- Reload PostgREST schema cache immediately
+notify pgrst, 'reload schema';

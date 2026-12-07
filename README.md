@@ -110,19 +110,24 @@ No Google Play account or publication is required:
 
 ---
 
-### 7. Installing the Optional Wear OS Application (If Needed)
+### 7. Standalone Direct Watch-to-Website App (`wear-os/` — No Health Connect & No Phone App Needed)
 
-Fitbit syncs heart rate to Health Connect periodically in the background rather than every few seconds. If you want **~5-second live website updates** during an active session:
+If you want to skip Health Connect and skip the phone app completely, [`wear-os`](./wear-os) runs **100% standalone on your Google Pixel Watch** and uploads your Heart Rate, Daily Steps, and Daily Calories directly over HTTPS (`POST /api/health/update`) via your watch's Wi-Fi / Bluetooth internet connection:
 
-1. Open **Android Studio** → **Open** → select the [`wear-os`](./wear-os) folder.
-2. Ensure it builds with the **same signing key** as `android-companion` (Android Studio uses your local `~/.android/debug.keystore` automatically for both debug APKs) and keeps `applicationId = "com.pulse.companion"` — Android's **Wear OS Data Layer API** requires matching package IDs and signing certificates to deliver Bluetooth messages between your watch and phone.
-3. On your Google Pixel Watch:
-   - Open **Settings → System → About → Versions** and tap **Build number** 7 times.
-   - Open **Settings → Developer options → Wireless debugging**, turn it on, and pair from Android Studio (**Device Manager → Pair Devices Using Wi-Fi**).
-4. Click **Run ▶** in Android Studio to install **Pulse Watch** onto your Pixel Watch.
-5. Open **Pulse Watch**, grant the body-sensor prompt, and choose:
-   - **Active (~5s target):** Uses `MeasureClient` in a foreground service to relay heart-rate readings over the Wear OS Data Layer to your Pixel phone every ~5 seconds (you can also start/stop this directly from the **Active 5s Sync Mode** toggle on your Pixel phone).
-   - **Background (Batched):** Uses `PassiveMonitoringClient` alongside Fitbit's native health tracking. *Note: Wear OS batches passive background sensor readings to save battery and does not guarantee 5-second updates in background mode.*
+1. Open `wear-os/local.properties` (gitignored so your token stays private) and set your Vercel URL:
+   ```properties
+   PULSE_API_BASE_URL=https://<your-deployed-domain>.vercel.app
+   PULSE_SYNC_SECRET=<your-pulse-sync-secret>
+   ```
+2. Open **Android Studio** → **Open** → select [`wear-os`](./wear-os).
+3. Pair your Google Pixel Watch over Wi-Fi:
+   - On the watch: **Settings → System → About → Versions → tap Build number 7 times**.
+   - Open **Settings → Developer options → Wireless debugging**, turn it ON, and tap **Pair new device**.
+   - In Android Studio: **Device Manager → Pair Devices Using Wi-Fi** and enter the watch's pairing code.
+4. Click **Run ▶** in Android Studio to install **Pulse Watch** directly onto your Pixel Watch.
+5. On the watch, tap **Active (~5s live)** (or **Background (Batched)**), grant sensor permission, and watch the status say **`Synced (HTTP 200)`**.
+   - **Public Sharing** toggle on the watch acts as an immediate kill switch (wipes public data right away when toggled off).
+   - *Note: Active mode targets ~5-second live website updates; Background mode uses Wear OS `PassiveMonitoringClient` batching alongside native Fitbit tracking and does not guarantee 5-second background updates.*
 
 ---
 

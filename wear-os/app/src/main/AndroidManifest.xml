@@ -3,8 +3,14 @@
 
     <uses-feature android:name="android.hardware.type.watch" />
 
+    <!-- Direct HTTPS upload over watch Wi-Fi / Bluetooth-tethered internet -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <!-- Direct watch optical heart-rate & daily step/calorie sensors -->
     <uses-permission android:name="android.permission.BODY_SENSORS" />
     <uses-permission android:name="android.permission.BODY_SENSORS_BACKGROUND" />
+    <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_HEALTH" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -19,9 +25,10 @@
             android:name="com.google.android.wearable"
             android:required="true" />
 
+        <!-- Standalone Wear OS app: requires NO phone app and NO Health Connect -->
         <meta-data
             android:name="com.google.android.wearable.standalone"
-            android:value="false" />
+            android:value="true" />
 
         <activity
             android:name=".MainActivity"
@@ -33,30 +40,17 @@
             </intent-filter>
         </activity>
 
-        <!-- MeasureClient foreground service for optional 5-second active heart rate streaming -->
+        <!-- Foreground MeasureClient + SensorManager service (~5s live website updates) -->
         <service
             android:name=".health.ActiveHeartRateService"
             android:exported="false"
             android:foregroundServiceType="health" />
 
-        <!-- PassiveMonitoringClient listener for Wear OS batched background readings -->
+        <!-- PassiveMonitoringClient service (batched background HR, steps, calories) -->
         <service
             android:name=".health.PassiveHeartRateService"
             android:exported="true"
             android:permission="com.google.android.wearable.healthservices.permission.PASSIVE_DATA_BINDING" />
-
-        <!-- Listens for start_active / stop_active commands from paired Pixel phone -->
-        <service
-            android:name=".datalayer.PhoneControlListenerService"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />
-                <data
-                    android:host="*"
-                    android:pathPrefix="/pulse/control"
-                    android:scheme="wear" />
-            </intent-filter>
-        </service>
 
     </application>
 
