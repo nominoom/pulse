@@ -16,8 +16,8 @@ dependencyResolutionManagement {
 
 rootProject.name = "Pulse"
 
-include(":wear-os")
-project(":wear-os").projectDir = file("wear-os/app")
-
 include(":android-companion")
 project(":android-companion").projectDir = file("android-companion/app")
+
+include(":wear-os")
+project(":wear-os").projectDir = file("wear-os/app")

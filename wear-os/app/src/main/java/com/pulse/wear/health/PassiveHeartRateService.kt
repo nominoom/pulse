@@ -13,6 +13,7 @@ import com.pulse.wear.network.DirectVercelUploader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.guava.await
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -75,6 +76,11 @@ class PassiveHeartRateService : PassiveListenerService() {
         }
     }
 
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
+    }
+
     companion object {
         private const val MIN_PASSIVE_UPLOAD_GAP_MS = 60_000L
 
@@ -104,11 +110,19 @@ class PassiveHeartRateService : PassiveListenerService() {
                 .setDataTypes(toRegister)
                 .build()
 
-            client.setPassiveListenerServiceAsync(
-                PassiveHeartRateService::class.java,
-                config
-            ).await()
-            WatchPrefs.setMode(WatchSensorMode.PASSIVE_BACKGROUND)
+            val registered = runCatching {
+                client.setPassiveListenerServiceAsync(
+                    PassiveHeartRateService::class.java,
+                    config
+                ).await()
+            }.isSuccess
+
+            if (registered) {
+                WatchPrefs.setMode(WatchSensorMode.PASSIVE_BACKGROUND)
+            } else {
+                WatchPrefs.setMode(WatchSensorMode.OFF)
+                WatchPrefs.recordSyncOutcome(appCtx, "Health Services unavailable", false)
+            }
         }
     }
 }

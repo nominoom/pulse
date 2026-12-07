@@ -7,8 +7,10 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.google.android.gms.wearable.Wearable
 import com.pulse.companion.MainActivity
@@ -42,7 +44,12 @@ class ActiveSyncService : Service() {
         }
 
         ensureNotificationChannel()
-        startForeground(NOTIFICATION_ID, buildNotification())
+        val fgType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+        } else {
+            0
+        }
+        ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(), fgType)
 
         val prefs = CompanionPrefs(applicationContext)
         prefs.activeSyncEnabled = true
@@ -128,6 +135,9 @@ class ActiveSyncService : Service() {
     }
 
     override fun onDestroy() {
+        val prefs = CompanionPrefs(applicationContext)
+        prefs.activeSyncEnabled = false
+        loopJob?.cancel()
         scope.cancel()
         super.onDestroy()
     }
@@ -146,9 +156,7 @@ class ActiveSyncService : Service() {
                     Intent(appCtx, ActiveSyncService::class.java).setAction(ACTION_START)
                 )
             } else {
-                appCtx.startService(
-                    Intent(appCtx, ActiveSyncService::class.java).setAction(ACTION_STOP)
-                )
+                appCtx.stopService(Intent(appCtx, ActiveSyncService::class.java))
             }
         }
     }

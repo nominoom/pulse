@@ -1,5 +1,6 @@
 package com.pulse.wear.health
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,6 +8,8 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -14,6 +17,7 @@ import android.hardware.SensorManager
 import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
+import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.health.services.client.HealthServices
 import androidx.health.services.client.MeasureCallback
@@ -106,8 +110,29 @@ class ActiveHeartRateService : Service() {
             return START_NOT_STICKY
         }
 
+        val hasBodySensors = ContextCompat.checkSelfPermission(
+            applicationContext,
+            Manifest.permission.BODY_SENSORS
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasBodySensors) {
+            WatchPrefs.recordSyncOutcome(applicationContext, "Grant sensor permission", false)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
         ensureNotificationChannel()
-        startForeground(NOTIFICATION_ID, buildNotification())
+        runCatching {
+            val fgType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_HEALTH
+            } else {
+                0
+            }
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(), fgType)
+        }.onFailure {
+            WatchPrefs.recordSyncOutcome(applicationContext, "Foreground start blocked", false)
+            stopSelf()
+            return START_NOT_STICKY
+        }
         WatchPrefs.setMode(WatchSensorMode.ACTIVE_FIVE_SECOND)
 
         if (!measureRegistered && !fallbackSensorRegistered) {
@@ -148,7 +173,7 @@ class ActiveHeartRateService : Service() {
         if (WatchPrefs.state.value.mode == WatchSensorMode.ACTIVE_FIVE_SECOND) {
             WatchPrefs.setMode(WatchSensorMode.OFF)
         }
-        scope.launch {
+        CoroutineScope(Dispatchers.IO).launch {
             DirectVercelUploader.uploadLatest(applicationContext)
         }
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -203,6 +228,9 @@ class ActiveHeartRateService : Service() {
 
     override fun onDestroy() {
         unregisterSensors()
+        if (WatchPrefs.state.value.mode == WatchSensorMode.ACTIVE_FIVE_SECOND) {
+            WatchPrefs.setMode(WatchSensorMode.OFF)
+        }
         scope.cancel()
         super.onDestroy()
     }
@@ -225,9 +253,7 @@ class ActiveHeartRateService : Service() {
 
         fun stop(context: Context) {
             val appCtx = context.applicationContext
-            appCtx.startService(
-                Intent(appCtx, ActiveHeartRateService::class.java).setAction(ACTION_STOP)
-            )
+            appCtx.stopService(Intent(appCtx, ActiveHeartRateService::class.java))
         }
     }
 }

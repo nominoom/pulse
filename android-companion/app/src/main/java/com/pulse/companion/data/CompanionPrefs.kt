@@ -44,16 +44,27 @@ class CompanionPrefs(context: Context) {
     }
 
     var apiBaseUrl: String
-        get() = encryptedPrefs.getString(KEY_API_BASE_URL, BuildConfig.DEFAULT_API_BASE_URL)
-            ?.trim()
-            ?.trimEnd('/')
-            .orEmpty()
+        get() {
+            val saved = encryptedPrefs.getString(KEY_API_BASE_URL, "")
+                ?.trim()
+                ?.trimEnd('/')
+                .orEmpty()
+            val fallback = BuildConfig.DEFAULT_API_BASE_URL.trim().trimEnd('/')
+            return if (saved.isEmpty() || (saved.contains("your-site.vercel.app") && !fallback.contains("your-site.vercel.app"))) {
+                fallback
+            } else {
+                saved
+            }
+        }
         set(value) {
             encryptedPrefs.edit().putString(KEY_API_BASE_URL, value.trim().trimEnd('/')).apply()
         }
 
     var syncAuthToken: String
-        get() = encryptedPrefs.getString(KEY_SYNC_AUTH_TOKEN, "").orEmpty().trim()
+        get() {
+            val saved = encryptedPrefs.getString(KEY_SYNC_AUTH_TOKEN, "").orEmpty().trim()
+            return saved.ifEmpty { BuildConfig.DEFAULT_SYNC_SECRET.trim() }
+        }
         set(value) {
             encryptedPrefs.edit().putString(KEY_SYNC_AUTH_TOKEN, value.trim()).apply()
         }

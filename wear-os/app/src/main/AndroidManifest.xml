@@ -21,9 +21,10 @@
         android:supportsRtl="true"
         android:theme="@android:style/Theme.DeviceDefault">
 
+        <!-- Not required: app uses Jetpack Wear Compose & Health Services, not the legacy wearable shared library -->
         <uses-library
             android:name="com.google.android.wearable"
-            android:required="true" />
+            android:required="false" />
 
         <!-- Standalone Wear OS app: requires NO phone app and NO Health Connect -->
         <meta-data

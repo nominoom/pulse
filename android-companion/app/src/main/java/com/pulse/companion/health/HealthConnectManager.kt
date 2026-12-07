@@ -2,6 +2,8 @@ package com.pulse.companion.health
 
 import android.content.Context
 import androidx.health.connect.client.HealthConnectClient
+import androidx.health.connect.client.HealthConnectFeatures
+import androidx.health.connect.client.feature.ExperimentalFeatureAvailabilityApi
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.HeartRateRecord
 import androidx.health.connect.client.records.HeartRateVariabilityRmssdRecord
@@ -65,6 +67,21 @@ class HealthConnectManager(private val context: Context) {
     }
 
     fun getSdkStatus(): Int = HealthConnectClient.getSdkStatus(context)
+
+    @OptIn(ExperimentalFeatureAvailabilityApi::class)
+    fun getRequestablePermissions(): Set<String> {
+        val client = getClientOrNull() ?: return REQUIRED_PERMISSIONS
+        val supportsBackground = runCatching {
+            client.features.getFeatureStatus(
+                HealthConnectFeatures.FEATURE_READ_HEALTH_DATA_IN_BACKGROUND
+            ) == HealthConnectFeatures.FEATURE_STATUS_AVAILABLE
+        }.getOrDefault(false)
+        return if (supportsBackground) {
+            REQUIRED_PERMISSIONS + HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND
+        } else {
+            REQUIRED_PERMISSIONS
+        }
+    }
 
     private fun getClientOrNull(): HealthConnectClient? {
         return if (getSdkStatus() == HealthConnectClient.SDK_AVAILABLE) {

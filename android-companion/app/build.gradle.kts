@@ -1,18 +1,43 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val defaultApiUrl = (project.findProperty("PULSE_DEFAULT_API_URL") as String?)
-    ?: "https://your-site.vercel.app"
+val localProps = Properties().apply {
+    listOf(
+        rootProject.file("local.properties"),
+        rootProject.file("android-companion/local.properties")
+    ).forEach { file ->
+        if (file.exists()) {
+            file.inputStream().use { load(it) }
+        }
+    }
+}
+
+fun resolveConfig(keys: List<String>, fallback: String): String {
+    for (key in keys) {
+        val fromLocal = localProps.getProperty(key)?.trim()?.trimEnd('/')
+        if (!fromLocal.isNullOrEmpty()) return fromLocal
+        val fromGradle = (project.findProperty(key) as String?)?.trim()?.trimEnd('/')
+        if (!fromGradle.isNullOrEmpty()) return fromGradle
+    }
+    return fallback
+}
+
+val defaultApiUrl = resolveConfig(
+    listOf("PULSE_DEFAULT_API_URL", "PULSE_API_BASE_URL"),
+    "https://pulse-sepia-gamma.vercel.app"
+)
+val defaultSyncSecret = resolveConfig(listOf("PULSE_SYNC_SECRET"), "")
 
 android {
     namespace = "com.pulse.companion"
     compileSdk = 35
 
     defaultConfig {
-        // Must match wear-os applicationId so Wear OS Data Layer routes messages between phone & watch
         applicationId = "com.pulse.companion"
         minSdk = 28
         targetSdk = 34
@@ -20,6 +45,7 @@ android {
         versionName = "1.0.0"
 
         buildConfigField("String", "DEFAULT_API_BASE_URL", "\"$defaultApiUrl\"")
+        buildConfigField("String", "DEFAULT_SYNC_SECRET", "\"$defaultSyncSecret\"")
     }
 
     buildTypes {
