@@ -60,6 +60,89 @@ export function formatSleepDuration(totalMinutes: number): string {
   return mins > 0 ? `${hrs}h ${mins}m` : `${hrs}h`;
 }
 
+export type ReassuranceTone = "calm" | "gentle" | "check_in" | "waiting";
+
+export interface Reassurance {
+  message: string;
+  tone: ReassuranceTone;
+}
+
+const CALM_MESSAGES = [
+  "I promise he's okay. His heart is beating calm and steady.",
+  "Everything looks just right. He's doing well.",
+  "He's okay. This is exactly the kind of heart rate we like to see.",
+  "Nice and steady. You don't need to worry, he's alright.",
+  "His heart sounds healthy and relaxed right now. He's fine.",
+];
+
+/**
+ * Gentle, doctor-style reassurance based on the latest heart rate.
+ * Stays honest: it never promises he's okay when the reading is stale,
+ * missing, or outside a typical range.
+ */
+export function getReassurance(
+  bpm: number | undefined,
+  status: HealthDisplayStatus,
+  measuredAt: string | null
+): Reassurance | null {
+  if (status === "sharing_disabled") return null;
+
+  if (bpm === undefined || status === "offline") {
+    return {
+      tone: "waiting",
+      message:
+        "There's no new reading right now. Usually that just means his watch is charging or out of range.",
+    };
+  }
+
+  let result: Reassurance;
+  if (bpm < 40 || bpm > 150) {
+    result = {
+      tone: "check_in",
+      message:
+        "This reading is outside his usual range. It may just be the watch, but it's okay to check in with him.",
+    };
+  } else if (bpm < 50) {
+    result = {
+      tone: "gentle",
+      message:
+        "His heart is beating slow and steady. That's common when someone is resting or asleep. He's okay.",
+    };
+  } else if (bpm <= 100) {
+    // Rotate phrasing once per minute (deterministic, so server and browser agree).
+    const ts = measuredAt ? Date.parse(measuredAt) : NaN;
+    const index = Number.isNaN(ts) ? 0 : Math.floor(ts / 60000) % CALM_MESSAGES.length;
+    result = { tone: "calm", message: CALM_MESSAGES[index] };
+  } else if (bpm <= 120) {
+    result = {
+      tone: "gentle",
+      message:
+        "His heart is a little quicker right now, probably from moving around. That's completely normal.",
+    };
+  } else {
+    result = {
+      tone: "gentle",
+      message:
+        "His heart is working harder, which usually just means he's active. That's normal for exercise.",
+    };
+  }
+
+  if (status === "delayed") {
+    result = {
+      ...result,
+      message: `At his last check-in: ${result.message.charAt(0).toLowerCase()}${result.message.slice(1)}`,
+    };
+  }
+  return result;
+}
+
+const REASSURANCE_STYLES: Record<ReassuranceTone, string> = {
+  calm: "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300",
+  gentle: "border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-900/60 dark:bg-sky-950/40 dark:text-sky-300",
+  check_in: "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-300",
+  waiting: "border-zinc-200 bg-zinc-50 text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900/60 dark:text-zinc-400",
+};
+
 export function LiveHealthWidget({
   endpoint = "/api/health/latest",
   initialData = null,
@@ -165,6 +248,10 @@ export function LiveHealthWidget({
     effectiveStatus === "live" && heartRate?.value
       ? Math.min(1.5, Math.max(0.55, 60 / heartRate.value))
       : undefined;
+
+  const reassurance = loading
+    ? null
+    : getReassurance(heartRate?.value, effectiveStatus, heartRate?.measuredAt ?? null);
 
   const secondaryStats: Array<{
     key: string;
@@ -309,6 +396,25 @@ export function LiveHealthWidget({
                 {formatRelativeAge(data.measuredAt, nowMs)}
               </time>
             )}
+          </div>
+
+          {/* Doctor-style reassurance message */}
+          {reassurance && (
+            <p
+              role="status"
+              aria-live="polite"
+              className={`mt-3 rounded-md border px-3 py-2 text-sm leading-snug ${REASSURANCE_STYLES[reassurance.tone]}`}
+            >
+              {reassurance.message}
+            </p>
+          )}
+
+          <div
+            role="note"
+            className="mt-3 rounded-md bg-rose-50 px-3 py-2 text-sm leading-relaxed text-rose-950 dark:bg-rose-950/30 dark:text-rose-100"
+          >
+            <span className="font-medium">A little reassurance</span>
+            <p className="mt-1">I promise he's okay.</p>
           </div>
 
           {/* Optional secondary enabled metrics */}

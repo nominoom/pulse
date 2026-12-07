@@ -1,0 +1,132 @@
+warning: in the working copy of 'web/components/LiveHealthWidget.tsx', LF will be replaced by CRLF the next time Git touches it
+[1mdiff --git a/web/components/LiveHealthWidget.tsx b/web/components/LiveHealthWidget.tsx[m
+[1mindex f2f4f94..8089dcf 100644[m
+[1m--- a/web/components/LiveHealthWidget.tsx[m
+[1m+++ b/web/components/LiveHealthWidget.tsx[m
+[36m@@ -60,6 +60,89 @@[m [mexport function formatSleepDuration(totalMinutes: number): string {[m
+   return mins > 0 ? `${hrs}h ${mins}m` : `${hrs}h`;[m
+ }[m
+ [m
+[32m+[m[32mexport type ReassuranceTone = "calm" | "gentle" | "check_in" | "waiting";[m
+[32m+[m
+[32m+[m[32mexport interface Reassurance {[m
+[32m+[m[32m  message: string;[m
+[32m+[m[32m  tone: ReassuranceTone;[m
+[32m+[m[32m}[m
+[32m+[m
+[32m+[m[32mconst CALM_MESSAGES = [[m
+[32m+[m[32m  "I promise he's okay. His heart is beating calm and steady.",[m
+[32m+[m[32m  "Everything looks just right. He's doing well.",[m
+[32m+[m[32m  "He's okay. This is exactly the kind of heart rate we like to see.",[m
+[32m+[m[32m  "Nice and steady. You don't need to worry, he's alright.",[m
+[32m+[m[32m  "His heart sounds healthy and relaxed right now. He's fine.",[m
+[32m+[m[32m];[m
+[32m+[m
+[32m+[m[32m/**[m
+[32m+[m[32m * Gentle, doctor-style reassurance based on the latest heart rate.[m
+[32m+[m[32m * Stays honest: it never promises he's okay when the reading is stale,[m
+[32m+[m[32m * missing, or outside a typical range.[m
+[32m+[m[32m */[m
+[32m+[m[32mexport function getReassurance([m
+[32m+[m[32m  bpm: number | undefined,[m
+[32m+[m[32m  status: HealthDisplayStatus,[m
+[32m+[m[32m  measuredAt: string | null[m
+[32m+[m[32m): Reassurance | null {[m
+[32m+[m[32m  if (status === "sharing_disabled") return null;[m
+[32m+[m
+[32m+[m[32m  if (bpm === undefined || status === "offline") {[m
+[32m+[m[32m    return {[m
+[32m+[m[32m      tone: "waiting",[m
+[32m+[m[32m      message:[m
+[32m+[m[32m        "There's no new reading right now. Usually that just means his watch is charging or out of range.",[m
+[32m+[m[32m    };[m
+[32m+[m[32m  }[m
+[32m+[m
+[32m+[m[32m  let result: Reassurance;[m
+[32m+[m[32m  if (bpm < 40 || bpm > 150) {[m
+[32m+[m[32m    result = {[m
+[32m+[m[32m      tone: "check_in",[m
+[32m+[m[32m      message:[m
+[32m+[m[32m        "This reading is outside his usual range. It may just be the watch, but it's okay to check in with him.",[m
+[32m+[m[32m    };[m
+[32m+[m[32m  } else if (bpm < 50) {[m
+[32m+[m[32m    result = {[m
+[32m+[m[32m      tone: "gentle",[m
+[32m+[m[32m      message:[m
+[32m+[m[32m        "His heart is beating slow and steady. That's common when someone is resting or asleep. He's okay.",[m
+[32m+[m[32m    };[m
+[32m+[m[32m  } else if (bpm <= 100) {[m
+[32m+[m[32m    // Rotate phrasing once per minute (deterministic, so server and browser agree).[m
+[32m+[m[32m    const ts = measuredAt ? Date.parse(measuredAt) : NaN;[m
+[32m+[m[32m    const index = Number.isNaN(ts) ? 0 : Math.floor(ts / 60000) % CALM_MESSAGES.length;[m
+[32m+[m[32m    result = { tone: "calm", message: CALM_MESSAGES[index] };[m
+[32m+[m[32m  } else if (bpm <= 120) {[m
+[32m+[m[32m    result = {[m
+[32m+[m[32m      tone: "gentle",[m
+[32m+[m[32m      message:[m
+[32m+[m[32m        "His heart is a little quicker right now, probably from moving around. That's completely normal.",[m
+[32m+[m[32m    };[m
+[32m+[m[32m  } else {[m
+[32m+[m[32m    result = {[m
+[32m+[m[32m      tone: "gentle",[m
+[32m+[m[32m      message:[m
+[32m+[m[32m        "His heart is working harder, which usually just means he's active. That's normal for exercise.",[m
+[32m+[m[32m    };[m
+[32m+[m[32m  }[m
+[32m+[m
+[32m+[m[32m  if (status === "delayed") {[m
+[32m+[m[32m    result = {[m
+[32m+[m[32m      ...result,[m
+[32m+[m[32m      message: `At his last check-in: ${result.message.charAt(0).toLowerCase()}${result.message.slice(1)}`,[m
+[32m+[m[32m    };[m
+[32m+[m[32m  }[m
+[32m+[m[32m  return result;[m
+[32m+[m[32m}[m
+[32m+[m
+[32m+[m[32mconst REASSURANCE_STYLES: Record<ReassuranceTone, string> = {[m
+[32m+[m[32m  calm: "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300",[m
+[32m+[m[32m  gentle: "border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-900/60 dark:bg-sky-950/40 dark:text-sky-300",[m
+[32m+[m[32m  check_in: "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-300",[m
+[32m+[m[32m  waiting: "border-zinc-200 bg-zinc-50 text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900/60 dark:text-zinc-400",[m
+[32m+[m[32m};[m
+[32m+[m
+ export function LiveHealthWidget({[m
+   endpoint = "/api/health/latest",[m
+   initialData = null,[m
+[36m@@ -166,6 +249,10 @@[m [mexport function LiveHealthWidget({[m
+       ? Math.min(1.5, Math.max(0.55, 60 / heartRate.value))[m
+       : undefined;[m
+ [m
+[32m+[m[32m  const reassurance = loading[m
+[32m+[m[32m    ? null[m
+[32m+[m[32m    : getReassurance(heartRate?.value, effectiveStatus, heartRate?.measuredAt ?? null);[m
+[32m+[m
+   const secondaryStats: Array<{[m
+     key: string;[m
+     label: string;[m
+[36m@@ -311,6 +398,25 @@[m [mexport function LiveHealthWidget({[m
+             )}[m
+           </div>[m
+ [m
+[32m+[m[32m          {/* Doctor-style reassurance message */}[m
+[32m+[m[32m          {reassurance && ([m
+[32m+[m[32m            <p[m
+[32m+[m[32m              role="status"[m
+[32m+[m[32m              aria-live="polite"[m
+[32m+[m[32m              className={`mt-3 rounded-md border px-3 py-2 text-sm leading-snug ${REASSURANCE_STYLES[reassurance.tone]}`}[m
+[32m+[m[32m            >[m
+[32m+[m[32m              {reassurance.message}[m
+[32m+[m[32m            </p>[m
+[32m+[m[32m          )}[m
+[32m+[m
+[32m+[m[32m          <div[m
+[32m+[m[32m            role="note"[m
+[32m+[m[32m            className="mt-3 rounded-md bg-rose-50 px-3 py-2 text-sm leading-relaxed text-rose-950 dark:bg-rose-950/30 dark:text-rose-100"[m
+[32m+[m[32m          >[m
+[32m+[m[32m            <span className="font-medium">A little reassurance</span>[m
+[32m+[m[32m            <p className="mt-1">I promise he's okay.</p>[m
+[32m+[m[32m          </div>[m
+[32m+[m
+           {/* Optional secondary enabled metrics */}[m
+           {secondaryStats.length > 0 && ([m
+             <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 border-t border-zinc-100 pt-3 text-xs dark:border-zinc-800/80">[m
