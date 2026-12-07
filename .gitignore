@@ -26,6 +26,11 @@ web/coverage/
 web/.vercel
 
 # Android Companion & Wear OS / Gradle
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
 android-companion/.gradle/
 android-companion/build/
 android-companion/app/build/

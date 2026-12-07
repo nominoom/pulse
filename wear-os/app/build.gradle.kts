@@ -7,21 +7,25 @@ plugins {
 }
 
 val localProps = Properties().apply {
-    val file = rootProject.file("local.properties")
-    if (file.exists()) {
-        file.inputStream().use { load(it) }
+    listOf(
+        rootProject.file("local.properties"),
+        rootProject.file("wear-os/local.properties")
+    ).forEach { file ->
+        if (file.exists()) {
+            file.inputStream().use { load(it) }
+        }
     }
 }
 
 fun resolveConfig(key: String, fallback: String): String {
-    val fromLocal = localProps.getProperty(key)?.trim()
+    val fromLocal = localProps.getProperty(key)?.trim()?.trimEnd('/')
     if (!fromLocal.isNullOrEmpty()) return fromLocal
-    val fromGradle = (project.findProperty(key) as String?)?.trim()
+    val fromGradle = (project.findProperty(key) as String?)?.trim()?.trimEnd('/')
     if (!fromGradle.isNullOrEmpty()) return fromGradle
     return fallback
 }
 
-val defaultApiUrl = resolveConfig("PULSE_API_BASE_URL", "https://your-site.vercel.app")
+val defaultApiUrl = resolveConfig("PULSE_API_BASE_URL", "https://pulse-sepia-gamma.vercel.app")
 val defaultSyncSecret = resolveConfig("PULSE_SYNC_SECRET", "")
 
 android {
