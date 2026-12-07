@@ -1,0 +1,46 @@
+# Dependencies
+node_modules/
+web/node_modules/
+.pnp
+.pnp.js
+
+# Next.js build output
+web/.next/
+web/out/
+web/build/
+web/next-env.d.ts
+
+# Environment variables & secrets (NEVER commit real keys)
+.env
+.env.*
+!.env.example
+web/.env
+web/.env.*
+!web/.env.example
+
+# Testing & coverage
+web/coverage/
+
+# Vercel
+.vercel
+web/.vercel
+
+# Wear OS / Android / Gradle
+wear-os/.gradle/
+wear-os/build/
+wear-os/app/build/
+wear-os/local.properties
+wear-os/.idea/
+wear-os/*.iml
+*.apk
+*.aab
+*.jks
+*.keystore
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+*.log
+npm-debug.log*
+
+*.tsbuildinfo
