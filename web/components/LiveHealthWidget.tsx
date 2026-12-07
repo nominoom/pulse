@@ -407,15 +407,6 @@ const heartRateStatus = heartRate
           </div>
 
           {/* Doctor-style reassurance message */}
-          {reassurance && (
-            <p
-              role="status"
-              aria-live="polite"
-              className={`mt-3 rounded-md border px-3 py-2 text-sm leading-snug ${REASSURANCE_STYLES[reassurance.tone]}`}
-            >
-              {reassurance.message}
-            </p>
-          )}
 
 {/* Optional secondary enabled metrics */}
           <div className="mt-3 border-t border-zinc-100 pt-3 text-sm dark:border-zinc-800/80">
