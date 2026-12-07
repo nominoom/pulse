@@ -1,71 +1,154 @@
-# Pulse — Zero-Cost Cloud Heart Rate Telemetry
+# Personal Live Health Integration
 
-Pulse is a cloud-hosted heart rate monitoring system for **Google Pixel Watch (Wear OS)** paired with an authenticated **Next.js App Router** dashboard. It operates at **$0/month** exclusively on the **Vercel Hobby** and **Supabase Free** tiers — requiring no home server, no port forwarding, no VPN, and no continuously powered personal computer.
+A minimal, zero-cost ($0/month) personal live health statistics widget and companion system for **Google Pixel Watch + Google Pixel Phone**, hosted on **Vercel Hobby** and **Supabase Free**.
 
-> **Cloud Privacy Disclosure:** Personal heart rate measurements collected by your Wear OS watch are transmitted encrypted over HTTPS to Vercel Hobby serverless API routes and stored privately in your Supabase PostgreSQL database under user-isolated Row Level Security (RLS). See [`docs/PRIVACY.md`](./docs/PRIVACY.md) for full details.
-
----
-
-## Architecture Overview
-
-1. **Wear OS Native App (`wear-os/`)** — Written in Kotlin with Jetpack Compose for Wear OS, Android Health Services (`MeasureClient` active/high-frequency foreground service + `PassiveListenerService` background mode), `EncryptedSharedPreferences` (AES-256-GCM), persistent on-watch SQLite buffering, and OkHttp HTTPS batch uploads (default every **5 seconds**).
-2. **Vercel Serverless API (`web/app/api/`)** — Validates hashed `pls_dev_...` bearer credentials, enforces configurable daily free-tier request budgets with automatic adaptive backoff, bulk-inserts measurements into Supabase PostgreSQL, advances `latest_device_readings`, and automatically compacts raw rows older than **7 days** into 1-minute `aggregated_heart_rate_stats` buckets.
-3. **Supabase PostgreSQL + Realtime + Auth (`supabase/migrations/`)** — Protects every table with Row Level Security (`auth.uid() = user_id`), stores device/integration tokens exclusively as SHA-256/HMAC hashes, and publishes **only** `latest_device_readings` to Supabase Realtime.
-4. **Next.js Dashboard (`web/`)** — Built with React, TypeScript, Tailwind CSS, Recharts, and Lucide icons. Subscribes only to `latest_device_readings` and automatically suspends Realtime WebSocket channels when the browser tab is hidden or idle.
+- **No visitor accounts or authentication** — public visitors see only the compact live widget.
+- **Single-row storage (`< 1 KB`)** — stores only your latest explicitly approved public snapshot (`id = 1`), never historical medical logs, GPS data, Google account details, or device identifiers.
+- **Immediate kill switch** — turning off Public Sharing (or any individual metric toggle) on your Pixel phone immediately clears that data from Supabase and removes it from the public endpoint.
 
 ---
 
-## Project Structure
+## Repository Layout
 
 ```text
 pulse/
-  web/                  # Next.js App Router web dashboard & Vercel serverless API routes
-    app/                # Authenticated routes (/login, /dashboard, /overlay/obs, /api/*)
-    components/         # Minimalist clinical UI, Recharts graphs, pairing modal, settings
-    hooks/              # Visibility-aware Supabase Realtime hook (latest_device_readings)
-    lib/                # Supabase clients, HMAC/SHA-256 crypto, privacy logger, free-tier math
-    public/             # Static assets
-    tests/              # Vitest database, security/privacy, and free-tier test suites
-  wear-os/              # Native Kotlin + Jetpack Compose Wear OS project (Pixel Watch)
+  web/                  # Next.js website, reusable <LiveHealthWidget />, and /api/health/* routes
+    app/
+      api/health/
+        update/route.ts # POST /api/health/update (Bearer PULSE_SYNC_SECRET required)
+        latest/route.ts # GET  /api/health/latest (Public, Edge-cached, sanitized)
+      page.tsx          # Minimal single-page host rendering <LiveHealthWidget />
+    components/
+      LiveHealthWidget.tsx # Drop-in reusable React widget component
+    lib/                # Constant-time token auth, Zod validation, snapshot merge & staleness logic
+    tests/              # Vitest security, kill-switch, and outdated-rejection tests
+  android-companion/    # Native Kotlin Pixel phone app (Health Connect + WorkManager + Wear Data Layer)
+  wear-os/              # Optional minimal Kotlin Pixel Watch app (Health Services -> Wear Data Layer)
   supabase/
-    migrations/         # Ordered PostgreSQL schema, RLS, Realtime, and compaction SQL
-  docs/
-    DEPLOYMENT.md       # End-to-end Supabase, GitHub, Vercel Hobby, APK build & ADB guide
-    PRIVACY.md          # Cloud data flow, RLS isolation, log redaction, and retention policy
-    BAYMAX_INTEGRATION.md # Future Baymax companion API & authenticated OBS overlay guide
-  README.md
-  .env.example
-  .gitignore
+    migrations/
+      20261207000001_public_health_snapshot.sql
 ```
 
 ---
 
-## Free-Tier Optimization Summary ($0/Month)
+## Complete Setup & Verification Guide
 
-| Mechanism | Behavior |
-| :--- | :--- |
-| **On-Watch Batching** | High-rate sensor samples buffer in local SQLite and upload every **5s** by default (configurable `1s–300s`), plus a temporary **15-minute High-Frequency** mode (`1.5s`) that auto-reverts. |
-| **Zero Config Polling** | Every `/api/ingest` response piggybacks `syncConfig` (`uploadIntervalMs`, `backoffLevel`, `quotaRemaining`, `suspendUntil`) — eliminating separate config polling endpoints. |
-| **Single-Table Realtime** | Only `public.latest_device_readings` (1 row per device) is added to `supabase_realtime`. Bulk inserts into `heart_rate_measurements` consume zero Realtime messages. |
-| **Inactive Tab Suspension** | `useLatestHeartRateRealtime` disconnects the Realtime channel whenever `document.visibilityState === "hidden"` or after 15 minutes of inactivity, resuming cleanly on focus. |
-| **7-Day Raw Compaction** | Routine ingestion throttled to once every 6 hours rolls up raw rows older than 7 days (configurable) into 1-minute `aggregated_heart_rate_stats` (`min`, `max`, `avg`, `sample_count`) and deletes expired raw rows. |
-| **CSV Archive Exports** | One-click exports for Raw Measurements, 1-Minute Aggregated Statistics, and Monitoring Sessions before raw data ages out. |
-| **Adaptive Quota Backoff** | Scales upload interval to `15s` at 70% daily budget, `30s` at 85%, and returns `429` (`DAILY_LIMIT_SUSPENDED`) at 100% so the watch buffers locally until UTC midnight instead of incurring charges. |
+### 1. Enabling Health Data Synchronization on Your Pixel Phone
+
+Your Google Pixel Watch records sensor measurements through **Fitbit** on the watch and syncs them to the Fitbit app on your Pixel phone, which bridges into **Android Health Connect**:
+
+1. Open the **Fitbit** app on your Google Pixel phone and confirm your Pixel Watch syncs normally when you pull down to refresh.
+2. In the Fitbit app, tap **You → Settings → Health Connect** (or **Manage data and privacy → Health Connect**) and enable **Sync with Health Connect**.
+3. Grant Fitbit permission to **write** Heart Rate, Resting Heart Rate, Steps, Calories, Sleep, Heart Rate Variability, and Oxygen Saturation into Health Connect.
 
 ---
 
-## Local Verification & Development
+### 2. Configuring Health Connect Permissions
+
+1. On your Pixel phone (Android 14+ includes Health Connect built into system settings), open **Settings → Security & privacy → Privacy controls → Health Connect**.
+2. Once you install **Pulse Companion** (Step 5 below), tap **Grant Health Connect Permissions** inside the app (or open **Health Connect → App permissions → Pulse Companion**).
+3. Enable **Read** access for the metrics you want the app to inspect:
+   - Heart rate *(start with Heart rate alone first)*
+   - Resting heart rate, Steps, Total calories burned, Sleep, Heart rate variability, Oxygen saturation *(optional)*
+4. Pulse Companion verifies whether Fitbit/Health Connect actually wrote real records for each metric and displays the detected source (for example, `72 bpm · Fitbit` or `Not exposed in Health Connect`). It **never** fabricates or zero-fills unavailable measurements.
+
+---
+
+### 3. Creating the Free Supabase Database
+
+1. Open your Supabase Free project dashboard (`https://supabase.com/dashboard`).
+2. Go to **SQL Editor → New Query**.
+3. Paste and run [`supabase/migrations/20261207000001_public_health_snapshot.sql`](./supabase/migrations/20261207000001_public_health_snapshot.sql).
+   - This creates `public.public_health_snapshot` constrained to a single row (`id = 1`), enables Row Level Security (revoking direct public table writes), and seeds `sharing_enabled = false`.
+4. Under **Project Settings → API**, note your **Project URL** (`SUPABASE_URL`) and **`service_role` secret key** (`SUPABASE_SERVICE_ROLE_KEY`).
+
+---
+
+### 4. Configuring Vercel Environment Variables
+
+1. Import this GitHub repository into **Vercel** (Hobby — Free plan).
+2. Set **Root Directory** to **`web`** (`Framework Preset: Next.js`).
+3. Add these three server-only **Environment Variables** (Production, Preview, and Development):
+
+| Name | Value | Purpose |
+| :--- | :--- | :--- |
+| `SUPABASE_URL` | `https://<project-ref>.supabase.co` | Your Supabase project URL |
+| `SUPABASE_SERVICE_ROLE_KEY` | `<your-service-role-key>` | Server-only DB access (never shipped to browsers) |
+| `PULSE_SYNC_SECRET` | `<random-32+-char-secret>` | Bearer token required by `POST /api/health/update` |
+
+Generate a strong `PULSE_SYNC_SECRET` locally with:
 
 ```powershell
-cd web
-cp ../.env.example .env.local
-# Populate NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY, PULSE_TOKEN_PEPPER
-
-npm.cmd install
-npm.cmd test        # Run Vitest database, security, and free-tier test suites
-npm.cmd run lint    # Run strict TypeScript check (tsc --noEmit)
-npm.cmd run build   # Verify production Next.js build
-npm.cmd run dev     # Start local dev server at http://localhost:3000
+node -e "console.log('pls_sync_' + require('crypto').randomBytes(24).toString('hex'))"
 ```
 
-For full cloud deployment and Pixel Watch sideloading instructions, follow **[`docs/DEPLOYMENT.md`](./docs/DEPLOYMENT.md)**.
+4. Click **Deploy**. Note your live HTTPS URL (for example, `https://your-site.vercel.app`).
+
+---
+
+### 5. Building and Installing the Android Companion APK
+
+No Google Play account or publication is required:
+
+1. Open **Android Studio** → **Open** → select the [`android-companion`](./android-companion) folder.
+2. Wait for Gradle sync to finish.
+3. On your Google Pixel phone, enable **Settings → About phone → tap Build number 7 times**, then enable **Settings → System → Developer options → USB debugging** (or **Wireless debugging**).
+4. Connect your Pixel phone via USB and click **Run ▶** in Android Studio — or build a standalone installable APK via **Build → Build Bundle(s) / APK(s) → Build APK(s)** (`android-companion/app/build/outputs/apk/debug/app-debug.apk`) and copy/install it on your phone.
+
+---
+
+### 6. Connecting the Companion Application to Your Website
+
+1. Open **Pulse Companion** on your Pixel phone.
+2. Tap **Grant Health Connect Permissions** and allow **Heart rate** (and any optional metrics you want to verify).
+3. Under **API Endpoint & Authentication**:
+   - **Vercel Website URL:** `https://<your-deployed-domain>.vercel.app`
+   - **PULSE_SYNC_SECRET Token:** Paste the exact `PULSE_SYNC_SECRET` you configured in Vercel.
+4. Under **Approved Public Metrics**, keep **Heart Rate (BPM)** toggled **ON** (leave secondary metrics off initially until you confirm live heart rate appears).
+5. Toggle **Public Sharing** **ON**.
+   - This immediately uploads your verified heart rate to `POST /api/health/update` and schedules battery-efficient 15-minute `WorkManager` background syncs.
+
+---
+
+### 7. Installing the Optional Wear OS Application (If Needed)
+
+Fitbit syncs heart rate to Health Connect periodically in the background rather than every few seconds. If you want **~5-second live website updates** during an active session:
+
+1. Open **Android Studio** → **Open** → select the [`wear-os`](./wear-os) folder.
+2. Ensure it builds with the **same signing key** as `android-companion` (Android Studio uses your local `~/.android/debug.keystore` automatically for both debug APKs) and keeps `applicationId = "com.pulse.companion"` — Android's **Wear OS Data Layer API** requires matching package IDs and signing certificates to deliver Bluetooth messages between your watch and phone.
+3. On your Google Pixel Watch:
+   - Open **Settings → System → About → Versions** and tap **Build number** 7 times.
+   - Open **Settings → Developer options → Wireless debugging**, turn it on, and pair from Android Studio (**Device Manager → Pair Devices Using Wi-Fi**).
+4. Click **Run ▶** in Android Studio to install **Pulse Watch** onto your Pixel Watch.
+5. Open **Pulse Watch**, grant the body-sensor prompt, and choose:
+   - **Active (~5s target):** Uses `MeasureClient` in a foreground service to relay heart-rate readings over the Wear OS Data Layer to your Pixel phone every ~5 seconds (you can also start/stop this directly from the **Active 5s Sync Mode** toggle on your Pixel phone).
+   - **Background (Batched):** Uses `PassiveMonitoringClient` alongside Fitbit's native health tracking. *Note: Wear OS batches passive background sensor readings to save battery and does not guarantee 5-second updates in background mode.*
+
+---
+
+### 8. Verifying Actual Health Data Synchronization
+
+1. **Verify Heart Rate First:**
+   - Open the Fitbit app on your phone (or tap **Active (~5s target)** on the optional watch app), then tap **Sync Now** in **Pulse Companion**.
+   - Confirm **Server Status** displays `Connected (HTTP 200)` and the Heart Rate row displays your real reading (for example, `74 bpm · Fitbit` or `74 bpm · Wear Data Layer`).
+2. **Verify Public API Response:**
+   - Visit `https://<your-deployed-domain>.vercel.app/api/health/latest` in any unauthenticated browser window.
+   - Confirm JSON returns `sharingEnabled: true`, `status: "live"` (measured ≤ 90s ago) or `"delayed"` (background Health Connect sync), `measuredAt` (actual sensor timestamp), `syncedAt` (phone upload timestamp), and only `metrics.heartRate`.
+3. **Verify Live Website Widget & Kill Switch:**
+   - Open `https://<your-deployed-domain>.vercel.app` and verify the heart icon, BPM value, and timestamp update automatically without refreshing the page.
+   - Toggle **Public Sharing** **OFF** in **Pulse Companion** and wait ~3–5 seconds: confirm the website automatically switches to `Sharing disabled` and `/api/health/latest` returns `metrics: null`.
+   - Toggle **Public Sharing** back **ON** and enable any additional verified statistics (Resting HR, Steps, Calories, Sleep, HRV, or SpO2) one by one.
+
+---
+
+## Embedding `<LiveHealthWidget />` in Another React / Next.js Page
+
+[`web/components/LiveHealthWidget.tsx`](./web/components/LiveHealthWidget.tsx) is self-contained and supports cross-origin polling:
+
+```tsx
+import { LiveHealthWidget } from "@/components/LiveHealthWidget";
+
+export function FooterHealthBadge() {
+  return <LiveHealthWidget endpoint="https://your-site.vercel.app/api/health/latest" />;
+}
+```

@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<network-security-config>
-    <!-- Strictly enforce HTTPS/TLS for all personal health telemetry -->
-    <base-config cleartextTrafficPermitted="false" />
-</network-security-config>

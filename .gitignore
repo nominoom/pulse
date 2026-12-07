@@ -25,7 +25,13 @@ web/coverage/
 .vercel
 web/.vercel
 
-# Wear OS / Android / Gradle
+# Android Companion & Wear OS / Gradle
+android-companion/.gradle/
+android-companion/build/
+android-companion/app/build/
+android-companion/local.properties
+android-companion/.idea/
+android-companion/*.iml
 wear-os/.gradle/
 wear-os/build/
 wear-os/app/build/
@@ -42,5 +48,4 @@ wear-os/*.iml
 Thumbs.db
 *.log
 npm-debug.log*
-
 *.tsbuildinfo
