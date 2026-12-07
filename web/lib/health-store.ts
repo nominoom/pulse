@@ -7,7 +7,7 @@ import type {
   StoredHealthSnapshotRow,
 } from "./types";
 
-const LIVE_THRESHOLD_SECONDS = 90;
+const LIVE_THRESHOLD_SECONDS = 180; // 3 minutes so brief watch sensor gaps stay calm & live
 const DELAYED_THRESHOLD_SECONDS = 45 * 60; // 45 minutes for continuous/periodic watch sync
 const DAILY_METRIC_OUTDATED_SECONDS = 36 * 60 * 60; // 36 hours for once-daily metrics (sleep, RHR)
 
@@ -89,9 +89,21 @@ export function mergeHealthSnapshot(
   nextRow: StoredHealthSnapshotRow;
   acceptedMetrics: MetricKey[];
   rejectedOutdated: MetricKey[];
+  hasMeaningfulChange: boolean;
 } {
   const nowIso = now.toISOString();
   const base = existing ?? createEmptySnapshotRow(nowIso);
+
+  const shareHeartRate = input.allowedMetrics.heartRate ?? base.share_heart_rate;
+  const shareRestingHeartRate =
+    input.allowedMetrics.restingHeartRate ?? base.share_resting_heart_rate;
+  const shareDailySteps = input.allowedMetrics.dailySteps ?? base.share_daily_steps;
+  const shareDailyCalories =
+    input.allowedMetrics.dailyCalories ?? base.share_daily_calories;
+  const shareSleepDuration =
+    input.allowedMetrics.sleepDuration ?? base.share_sleep_duration;
+  const shareHrv = input.allowedMetrics.hrv ?? base.share_hrv;
+  const shareSpo2 = input.allowedMetrics.spo2 ?? base.share_spo2;
 
   // Sharing kill switch: remove all publicly stored statistics immediately.
   if (!input.sharingEnabled) {
@@ -99,19 +111,25 @@ export function mergeHealthSnapshot(
       ...createEmptySnapshotRow(nowIso),
       sharing_enabled: false,
       active_mode: false,
-      share_heart_rate: input.allowedMetrics.heartRate,
-      share_resting_heart_rate: input.allowedMetrics.restingHeartRate,
-      share_daily_steps: input.allowedMetrics.dailySteps,
-      share_daily_calories: input.allowedMetrics.dailyCalories,
-      share_sleep_duration: input.allowedMetrics.sleepDuration,
-      share_hrv: input.allowedMetrics.hrv,
-      share_spo2: input.allowedMetrics.spo2,
+      share_heart_rate: shareHeartRate,
+      share_resting_heart_rate: shareRestingHeartRate,
+      share_daily_steps: shareDailySteps,
+      share_daily_calories: shareDailyCalories,
+      share_sleep_duration: shareSleepDuration,
+      share_hrv: shareHrv,
+      share_spo2: shareSpo2,
       synced_at: nowIso,
     };
+    const changed =
+      existing === null ||
+      existing.sharing_enabled !== false ||
+      existing.active_mode !== false ||
+      existing.latest_measured_at !== null;
     return {
       nextRow: scrubbed,
       acceptedMetrics: [],
       rejectedOutdated: [],
+      hasMeaningfulChange: changed,
     };
   }
 
@@ -120,13 +138,13 @@ export function mergeHealthSnapshot(
     id: 1,
     sharing_enabled: true,
     active_mode: Boolean(input.activeMode),
-    share_heart_rate: input.allowedMetrics.heartRate,
-    share_resting_heart_rate: input.allowedMetrics.restingHeartRate,
-    share_daily_steps: input.allowedMetrics.dailySteps,
-    share_daily_calories: input.allowedMetrics.dailyCalories,
-    share_sleep_duration: input.allowedMetrics.sleepDuration,
-    share_hrv: input.allowedMetrics.hrv,
-    share_spo2: input.allowedMetrics.spo2,
+    share_heart_rate: shareHeartRate,
+    share_resting_heart_rate: shareRestingHeartRate,
+    share_daily_steps: shareDailySteps,
+    share_daily_calories: shareDailyCalories,
+    share_sleep_duration: shareSleepDuration,
+    share_hrv: shareHrv,
+    share_spo2: shareSpo2,
     synced_at: nowIso,
   };
 
@@ -135,7 +153,7 @@ export function mergeHealthSnapshot(
   const m = input.metrics ?? {};
 
   // 1. Heart rate
-  if (!input.allowedMetrics.heartRate) {
+  if (!shareHeartRate) {
     nextRow.heart_rate_bpm = null;
     nextRow.heart_rate_measured_at = null;
     nextRow.heart_rate_source = null;
@@ -151,7 +169,7 @@ export function mergeHealthSnapshot(
   }
 
   // 2. Resting heart rate
-  if (!input.allowedMetrics.restingHeartRate) {
+  if (!shareRestingHeartRate) {
     nextRow.resting_heart_rate_bpm = null;
     nextRow.resting_heart_rate_measured_at = null;
   } else if (m.restingHeartRate) {
@@ -165,7 +183,7 @@ export function mergeHealthSnapshot(
   }
 
   // 3. Daily steps
-  if (!input.allowedMetrics.dailySteps) {
+  if (!shareDailySteps) {
     nextRow.daily_steps = null;
     nextRow.daily_steps_measured_at = null;
   } else if (m.dailySteps) {
@@ -179,7 +197,7 @@ export function mergeHealthSnapshot(
   }
 
   // 4. Daily calories
-  if (!input.allowedMetrics.dailyCalories) {
+  if (!shareDailyCalories) {
     nextRow.daily_calories_kcal = null;
     nextRow.daily_calories_measured_at = null;
   } else if (m.dailyCalories) {
@@ -193,7 +211,7 @@ export function mergeHealthSnapshot(
   }
 
   // 5. Previous night's sleep duration
-  if (!input.allowedMetrics.sleepDuration) {
+  if (!shareSleepDuration) {
     nextRow.sleep_duration_minutes = null;
     nextRow.sleep_measured_at = null;
   } else if (m.sleepDuration) {
@@ -207,7 +225,7 @@ export function mergeHealthSnapshot(
   }
 
   // 6. HRV (RMSSD)
-  if (!input.allowedMetrics.hrv) {
+  if (!shareHrv) {
     nextRow.hrv_rmssd_ms = null;
     nextRow.hrv_measured_at = null;
   } else if (m.hrv) {
@@ -221,7 +239,7 @@ export function mergeHealthSnapshot(
   }
 
   // 7. Blood oxygen saturation (SpO2)
-  if (!input.allowedMetrics.spo2) {
+  if (!shareSpo2) {
     nextRow.spo2_percent = null;
     nextRow.spo2_measured_at = null;
   } else if (m.spo2) {
@@ -236,10 +254,38 @@ export function mergeHealthSnapshot(
 
   nextRow.latest_measured_at = computeLatestMeasuredAt(nextRow);
 
+  const hasMeaningfulChange =
+    existing === null ||
+    existing.sharing_enabled !== nextRow.sharing_enabled ||
+    existing.active_mode !== nextRow.active_mode ||
+    existing.share_heart_rate !== nextRow.share_heart_rate ||
+    existing.share_resting_heart_rate !== nextRow.share_resting_heart_rate ||
+    existing.share_daily_steps !== nextRow.share_daily_steps ||
+    existing.share_daily_calories !== nextRow.share_daily_calories ||
+    existing.share_sleep_duration !== nextRow.share_sleep_duration ||
+    existing.share_hrv !== nextRow.share_hrv ||
+    existing.share_spo2 !== nextRow.share_spo2 ||
+    existing.heart_rate_bpm !== nextRow.heart_rate_bpm ||
+    existing.heart_rate_measured_at !== nextRow.heart_rate_measured_at ||
+    existing.heart_rate_source !== nextRow.heart_rate_source ||
+    existing.resting_heart_rate_bpm !== nextRow.resting_heart_rate_bpm ||
+    existing.resting_heart_rate_measured_at !== nextRow.resting_heart_rate_measured_at ||
+    existing.daily_steps !== nextRow.daily_steps ||
+    existing.daily_steps_measured_at !== nextRow.daily_steps_measured_at ||
+    existing.daily_calories_kcal !== nextRow.daily_calories_kcal ||
+    existing.daily_calories_measured_at !== nextRow.daily_calories_measured_at ||
+    existing.sleep_duration_minutes !== nextRow.sleep_duration_minutes ||
+    existing.sleep_measured_at !== nextRow.sleep_measured_at ||
+    Number(existing.hrv_rmssd_ms ?? -1) !== Number(nextRow.hrv_rmssd_ms ?? -1) ||
+    existing.hrv_measured_at !== nextRow.hrv_measured_at ||
+    Number(existing.spo2_percent ?? -1) !== Number(nextRow.spo2_percent ?? -1) ||
+    existing.spo2_measured_at !== nextRow.spo2_measured_at;
+
   return {
     nextRow,
     acceptedMetrics,
     rejectedOutdated,
+    hasMeaningfulChange,
   };
 }
 
@@ -379,10 +425,14 @@ export function toPublicHealthResponse(
 
   const recommendedPollMs =
     row.active_mode && status === "live"
-      ? 5000
-      : status === "live" || status === "delayed"
-        ? 20000
-        : 60000;
+      ? 4000
+      : row.active_mode
+        ? 6000
+        : status === "live"
+          ? 8000
+          : status === "delayed"
+            ? 12000
+            : 20000;
 
   return {
     sharingEnabled: true,
@@ -393,4 +443,17 @@ export function toPublicHealthResponse(
     recommendedPollMs,
     metrics: hasAnyMetric ? metricsObj : null,
   };
+}
+
+export function computePublicPayloadEtag(payload: PublicHealthLatestResponse): string {
+  const hrVal = payload.metrics?.heartRate?.value ?? "none";
+  const parts = [
+    payload.sharingEnabled ? "1" : "0",
+    payload.activeMode ? "1" : "0",
+    payload.status,
+    hrVal,
+    payload.measuredAt ?? "0",
+    payload.syncedAt ?? "0",
+  ].join(":");
+  return `W/"${Buffer.from(parts).toString("base64url")}"`;
 }

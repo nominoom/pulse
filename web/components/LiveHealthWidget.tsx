@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { createClient } from "@supabase/supabase-js";
 import type { HealthDisplayStatus, PublicHealthLatestResponse } from "@/lib/types";
 
 export interface LiveHealthWidgetProps {
@@ -22,9 +23,9 @@ const STATUS_META: Record<
     textClass: "text-zinc-700 dark:text-zinc-300",
   },
   delayed: {
-    label: "Delayed",
-    dotClass: "bg-amber-500",
-    textClass: "text-amber-700 dark:text-amber-400",
+    label: "Recent",
+    dotClass: "bg-sky-500",
+    textClass: "text-sky-700 dark:text-sky-300",
   },
   offline: {
     label: "Offline",
@@ -69,15 +70,15 @@ export interface Reassurance {
 
 const CALM_MESSAGES = [
   "I promise he's okay. His heart is beating calm and steady.",
-  "Everything looks just right. He's doing well.",
-  "He's okay. This is exactly the kind of heart rate we like to see.",
-  "Nice and steady. You don't need to worry, he's alright.",
-  "His heart sounds healthy and relaxed right now. He's fine.",
+  "Everything looks just right. I promise he's doing well.",
+  "He's okay. This is a nice, healthy resting heart rate.",
+  "Nice and steady. You don't need to worry — he's alright.",
+  "His heart looks relaxed and steady right now. He's fine.",
 ];
 
 /**
  * Gentle, doctor-style reassurance based on the latest heart rate.
- * Stays honest: it never promises he's okay when the reading is stale,
+ * Stays honest: never promises he's okay when the reading is offline,
  * missing, or outside a typical range.
  */
 export function getReassurance(
@@ -91,7 +92,7 @@ export function getReassurance(
     return {
       tone: "waiting",
       message:
-        "There's no new reading right now. Usually that just means his watch is charging or out of range.",
+        "No fresh reading at the moment — usually that just means his watch is charging or off his wrist.",
     };
   }
 
@@ -100,46 +101,48 @@ export function getReassurance(
     result = {
       tone: "check_in",
       message:
-        "This reading is outside his usual range. It may just be the watch, but it's okay to check in with him.",
+        "This reading is outside his usual range. It's often just a loose watch band, so feel free to check in with him.",
     };
-  } else if (bpm < 50) {
+  } else if (bpm < 55) {
     result = {
       tone: "gentle",
       message:
-        "His heart is beating slow and steady. That's common when someone is resting or asleep. He's okay.",
+        "I promise he's okay. His heart is slow and steady, which is very normal while resting deeply or sleeping.",
     };
   } else if (bpm <= 100) {
-    // Rotate phrasing once per minute (deterministic, so server and browser agree).
     const ts = measuredAt ? Date.parse(measuredAt) : NaN;
     const index = Number.isNaN(ts) ? 0 : Math.floor(ts / 60000) % CALM_MESSAGES.length;
     result = { tone: "calm", message: CALM_MESSAGES[index] };
-  } else if (bpm <= 120) {
+  } else if (bpm <= 125) {
     result = {
       tone: "gentle",
       message:
-        "His heart is a little quicker right now, probably from moving around. That's completely normal.",
+        "He's okay — his heart is just beating a little faster, likely from walking or moving around.",
     };
   } else {
     result = {
       tone: "gentle",
       message:
-        "His heart is working harder, which usually just means he's active. That's normal for exercise.",
+        "His heart is working a bit harder right now, which is completely normal during exercise or activity.",
     };
   }
 
   if (status === "delayed") {
+    const lowered = result.message.startsWith("I ")
+      ? result.message
+      : `${result.message.charAt(0).toLowerCase()}${result.message.slice(1)}`;
     result = {
       ...result,
-      message: `At his last check-in: ${result.message.charAt(0).toLowerCase()}${result.message.slice(1)}`,
+      message: `At his last check-in: ${lowered}`,
     };
   }
   return result;
 }
 
 const REASSURANCE_STYLES: Record<ReassuranceTone, string> = {
-  calm: "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300",
-  gentle: "border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-900/60 dark:bg-sky-950/40 dark:text-sky-300",
-  check_in: "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-300",
+  calm: "border-emerald-200 bg-emerald-50/80 text-emerald-900 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-200",
+  gentle: "border-sky-200 bg-sky-50/80 text-sky-900 dark:border-sky-900/60 dark:bg-sky-950/40 dark:text-sky-200",
+  check_in: "border-amber-200 bg-amber-50/80 text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200",
   waiting: "border-zinc-200 bg-zinc-50 text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900/60 dark:text-zinc-400",
 };
 
@@ -153,7 +156,9 @@ export function LiveHealthWidget({
   const [fetchError, setFetchError] = useState<boolean>(false);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const recommendedPollRef = useRef<number>(initialData?.recommendedPollMs ?? 15000);
+  const recommendedPollRef = useRef<number>(initialData?.recommendedPollMs ?? 8000);
+  const etagRef = useRef<string | null>(null);
+  const realtimeConnectedRef = useRef<boolean>(false);
 
   const clearScheduledPoll = useCallback(() => {
     if (pollTimerRef.current) {
@@ -164,29 +169,80 @@ export function LiveHealthWidget({
 
   const fetchLatest = useCallback(async () => {
     try {
+      const headers: Record<string, string> = { Accept: "application/json" };
+      if (etagRef.current) {
+        headers["If-None-Match"] = etagRef.current;
+      }
+
       const response = await fetch(endpoint, {
         method: "GET",
-        headers: { Accept: "application/json" },
+        headers,
+        cache: "no-store",
       });
+
+      if (response.status === 304) {
+        setFetchError(false);
+        setNowMs(Date.now());
+        return;
+      }
 
       if (!response.ok) {
         setFetchError(true);
-        recommendedPollRef.current = 30000;
+        recommendedPollRef.current = 20000;
         return;
+      }
+
+      const nextEtag = response.headers.get("etag");
+      if (nextEtag) {
+        etagRef.current = nextEtag;
       }
 
       const payload = (await response.json()) as PublicHealthLatestResponse;
       setData(payload);
       setFetchError(false);
       setNowMs(Date.now());
-      recommendedPollRef.current = Math.max(5000, payload.recommendedPollMs || 20000);
+      recommendedPollRef.current = realtimeConnectedRef.current
+        ? 30000
+        : Math.max(3000, payload.recommendedPollMs || 12000);
     } catch {
       setFetchError(true);
-      recommendedPollRef.current = 30000;
+      recommendedPollRef.current = 20000;
     } finally {
       setLoading(false);
     }
   }, [endpoint]);
+
+  // Optional instant (<150ms) WebSocket push via Supabase Realtime Broadcast when public keys exist
+  useEffect(() => {
+    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
+    const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
+    if (!supabaseUrl || !supabaseAnonKey) return;
+
+    const supabase = createClient(supabaseUrl, supabaseAnonKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+
+    const channel = supabase
+      .channel("pulse-live")
+      .on("broadcast", { event: "snapshot" }, (msg) => {
+        const incoming = msg.payload as PublicHealthLatestResponse | undefined;
+        if (incoming && typeof incoming.sharingEnabled === "boolean") {
+          etagRef.current = null;
+          setData(incoming);
+          setFetchError(false);
+          setLoading(false);
+          setNowMs(Date.now());
+        }
+      })
+      .subscribe((status) => {
+        realtimeConnectedRef.current = status === "SUBSCRIBED";
+      });
+
+    return () => {
+      realtimeConnectedRef.current = false;
+      void supabase.removeChannel(channel);
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -242,14 +298,6 @@ export function LiveHealthWidget({
   const statusMeta = STATUS_META[effectiveStatus];
   const metrics = data?.sharingEnabled ? data.metrics : null;
   const heartRate = metrics?.heartRate;
-
-const heartRateStatus = heartRate
-    ? heartRate.value < 60
-      ? "Resting"
-      : heartRate.value <= 100
-        ? "Steady"
-        : "Elevated"
-    : null;
 
   // Pace heart animation slightly to real BPM when live (clamped 0.55s–1.5s)
   const pulseDurationSeconds =
@@ -329,7 +377,7 @@ const heartRateStatus = heartRate
       aria-label="Personal health statistics"
       className={`w-full max-w-sm rounded-lg border border-zinc-200 bg-white p-4 text-zinc-900 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100 ${className}`.trim()}
     >
-      {/* Top row: label + live/delayed/offline/sharing-disabled indicator */}
+      {/* Top row: label + live/recent/offline/sharing-disabled indicator */}
       <div className="flex items-center justify-between gap-2 text-xs">
         <span className="font-medium text-zinc-500 dark:text-zinc-400">
           Health Telemetry
@@ -407,17 +455,17 @@ const heartRateStatus = heartRate
           </div>
 
           {/* Doctor-style reassurance message */}
+          {reassurance && (
+            <p
+              role="status"
+              aria-live="polite"
+              className={`mt-3 rounded-md border px-3 py-2 text-sm leading-snug ${REASSURANCE_STYLES[reassurance.tone]}`}
+            >
+              {reassurance.message}
+            </p>
+          )}
 
-{/* Optional secondary enabled metrics */}
-          <div className="mt-3 border-t border-zinc-100 pt-3 text-sm dark:border-zinc-800/80">
-            <p>I promise he is okay</p>
-            {heartRateStatus && (
-              <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-                Health: {heartRateStatus}
-              </p>
-            )}
-          </div>
-
+          {/* Optional secondary enabled metrics */}
           {secondaryStats.length > 0 && (
             <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 border-t border-zinc-100 pt-3 text-xs dark:border-zinc-800/80">
               {secondaryStats.map((item) => (
@@ -449,7 +497,7 @@ const heartRateStatus = heartRate
                   ? "Pixel Watch direct"
                   : "Health Connect"}
               </span>
-              <span title={`Last phone sync: ${new Date(data.syncedAt).toLocaleString()}`}>
+              <span title={`Last sync: ${new Date(data.syncedAt).toLocaleString()}`}>
                 Synced {formatRelativeAge(data.syncedAt, nowMs)}
               </span>
             </div>

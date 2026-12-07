@@ -1,12 +1,19 @@
+import { revalidateTag } from "next/cache";
 import { NextResponse } from "next/server";
 import { verifySyncAuthorization } from "@/lib/crypto";
-import { mergeHealthSnapshot } from "@/lib/health-store";
+import { mergeHealthSnapshot, toPublicHealthResponse } from "@/lib/health-store";
+import {
+  broadcastPublicHealthSnapshot,
+  HEALTH_SNAPSHOT_CACHE_TAG,
+} from "@/lib/snapshot-cache";
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
 import type { StoredHealthSnapshotRow } from "@/lib/types";
 import { healthUpdateSchema } from "@/lib/validation";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+
+const HEARTBEAT_REFRESH_MIN_GAP_MS = 60_000;
 
 export async function POST(request: Request) {
   const auth = verifySyncAuthorization(request.headers.get("authorization"));
@@ -62,22 +69,36 @@ export async function POST(request: Request) {
     }
 
     const now = new Date();
-    const { nextRow, acceptedMetrics, rejectedOutdated } = mergeHealthSnapshot(
-      existingRow ?? null,
-      parsed.data,
-      now
-    );
+    const { nextRow, acceptedMetrics, rejectedOutdated, hasMeaningfulChange } =
+      mergeHealthSnapshot(existingRow ?? null, parsed.data, now);
 
-    const { error: upsertError } = await supabase
-      .from("public_health_snapshot")
-      .upsert(nextRow, { onConflict: "id" });
+    const lastSyncedMs = existingRow?.synced_at ? Date.parse(existingRow.synced_at) : 0;
+    const heartbeatDue =
+      Number.isNaN(lastSyncedMs) || now.getTime() - lastSyncedMs >= HEARTBEAT_REFRESH_MIN_GAP_MS;
+    const shouldWrite = hasMeaningfulChange || heartbeatDue;
 
-    if (upsertError) {
-      return NextResponse.json(
-        { ok: false, error: "Database update failed." },
-        { status: 500, headers: { "Cache-Control": "no-store" } }
-      );
+    if (shouldWrite) {
+      const { error: upsertError } = await supabase
+        .from("public_health_snapshot")
+        .upsert(nextRow, { onConflict: "id" });
+
+      if (upsertError) {
+        return NextResponse.json(
+          { ok: false, error: "Database update failed." },
+          { status: 500, headers: { "Cache-Control": "no-store" } }
+        );
+      }
+
+      // Immediately purge cached GET /api/health/latest and push over Realtime Broadcast
+      revalidateTag(HEALTH_SNAPSHOT_CACHE_TAG);
+      if (hasMeaningfulChange) {
+        await broadcastPublicHealthSnapshot(toPublicHealthResponse(nextRow, now));
+      }
     }
+
+    const effectiveSyncedAt = shouldWrite
+      ? nextRow.synced_at
+      : (existingRow?.synced_at ?? nextRow.synced_at);
 
     return NextResponse.json(
       {
@@ -86,8 +107,9 @@ export async function POST(request: Request) {
         activeMode: nextRow.active_mode,
         acceptedMetrics,
         rejectedOutdated,
+        deduplicated: !shouldWrite,
         measuredAt: nextRow.latest_measured_at,
-        syncedAt: nextRow.synced_at,
+        syncedAt: effectiveSyncedAt,
       },
       {
         status: 200,

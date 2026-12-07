@@ -73,13 +73,13 @@ export const healthUpdateSchema = z
     activeMode: z.boolean().optional().default(false),
     allowedMetrics: z
       .object({
-        heartRate: z.boolean(),
-        restingHeartRate: z.boolean(),
-        dailySteps: z.boolean(),
-        dailyCalories: z.boolean(),
-        sleepDuration: z.boolean(),
-        hrv: z.boolean(),
-        spo2: z.boolean(),
+        heartRate: z.boolean().optional(),
+        restingHeartRate: z.boolean().optional(),
+        dailySteps: z.boolean().optional(),
+        dailyCalories: z.boolean().optional(),
+        sleepDuration: z.boolean().optional(),
+        hrv: z.boolean().optional(),
+        spo2: z.boolean().optional(),
       })
       .strict(),
     metrics: z

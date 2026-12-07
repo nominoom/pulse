@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { getReassurance } from "../components/LiveHealthWidget";
 import { verifySyncAuthorization } from "../lib/crypto";
 import {
+  computePublicPayloadEtag,
   createEmptySnapshotRow,
   mergeHealthSnapshot,
   toPublicHealthResponse,
@@ -217,5 +219,93 @@ describe("Snapshot merging, outdated rejection, and kill switch", () => {
     const offline = toPublicHealthResponse(nextRow, new Date("2026-12-07T09:00:00.000Z"));
     expect(offline.status).toBe("offline");
     expect(offline.metrics?.heartRate?.isOutdated).toBe(true);
+    expect(computePublicPayloadEtag(offline)).toMatch(/^W\/".+"$/);
+  });
+
+  it("preserves phone-only metrics when watch uploads partial allowedMetrics and detects unchanged payloads", () => {
+    const t1 = "2026-12-07T08:00:00.000Z";
+    const t2 = "2026-12-07T08:00:05.000Z";
+
+    const fromPhone = mergeHealthSnapshot(
+      null,
+      {
+        sharingEnabled: true,
+        allowedMetrics: {
+          heartRate: true,
+          restingHeartRate: true,
+          dailySteps: true,
+          dailyCalories: true,
+          sleepDuration: true,
+          hrv: false,
+          spo2: false,
+        },
+        metrics: {
+          restingHeartRate: { value: 60, measuredAt: t1 },
+          sleepDuration: { value: 450, measuredAt: t1 },
+          dailySteps: { value: 3200, measuredAt: t1 },
+        },
+      },
+      new Date(t1)
+    );
+
+    // Watch sends only heartRate toggle + live BPM without wiping sleep/RHR/steps
+    const fromWatch = mergeHealthSnapshot(
+      fromPhone.nextRow,
+      {
+        sharingEnabled: true,
+        activeMode: true,
+        allowedMetrics: { heartRate: true },
+        metrics: {
+          heartRate: { value: 76, measuredAt: t2, source: "wear_data_layer" },
+        },
+      },
+      new Date(t2)
+    );
+
+    expect(fromWatch.hasMeaningfulChange).toBe(true);
+    expect(fromWatch.nextRow.heart_rate_bpm).toBe(76);
+    expect(fromWatch.nextRow.sleep_duration_minutes).toBe(450);
+    expect(fromWatch.nextRow.resting_heart_rate_bpm).toBe(60);
+    expect(fromWatch.nextRow.daily_steps).toBe(3200);
+
+    // Identical follow-up poll has hasMeaningfulChange === false
+    const duplicate = mergeHealthSnapshot(
+      fromWatch.nextRow,
+      {
+        sharingEnabled: true,
+        activeMode: true,
+        allowedMetrics: { heartRate: true },
+        metrics: {
+          heartRate: { value: 76, measuredAt: t2, source: "wear_data_layer" },
+        },
+      },
+      new Date("2026-12-07T08:00:10.000Z")
+    );
+    expect(duplicate.hasMeaningfulChange).toBe(false);
+  });
+});
+
+describe("Doctor-style heart-rate reassurance", () => {
+  const ts = "2026-12-07T08:00:00.000Z";
+
+  it("reassures calmly for normal resting BPM and adapts honestly to high, outlier, delayed, or offline states", () => {
+    expect(getReassurance(72, "sharing_disabled", ts)).toBeNull();
+
+    const calm = getReassurance(72, "live", ts);
+    expect(calm?.tone).toBe("calm");
+    expect(calm?.message.length).toBeGreaterThan(10);
+
+    const delayed = getReassurance(72, "delayed", ts);
+    expect(delayed?.tone).toBe("calm");
+    expect(delayed?.message).toMatch(/^At his last check-in: (I |[^i])/);
+
+    const active = getReassurance(118, "live", ts);
+    expect(active?.tone).toBe("gentle");
+
+    const outlier = getReassurance(165, "live", ts);
+    expect(outlier?.tone).toBe("check_in");
+
+    const offline = getReassurance(72, "offline", ts);
+    expect(offline?.tone).toBe("waiting");
   });
 });

@@ -15,7 +15,10 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -31,30 +34,48 @@ import com.pulse.wear.data.WatchSensorMode
 import com.pulse.wear.network.DirectVercelUploader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.guava.await
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.time.Instant
 import kotlin.math.roundToInt
 
 /**
  * Reads the Pixel Watch optical heart-rate sensor directly via Health Services `MeasureClient`
- * (with hardware `SensorManager` fallback) and uploads directly to Vercel over HTTPS
- * targeting ~5-second live website updates.
+ * with automatic screen-off `SensorManager` fallback + bounded partial `WakeLock`, uploading
+ * directly to Vercel over HTTPS targeting ~5-second live website updates.
  */
 class ActiveHeartRateService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val measureClient by lazy {
         HealthServices.getClient(applicationContext).measureClient
     }
     private val sensorManager by lazy {
         getSystemService(Context.SENSOR_SERVICE) as SensorManager
     }
+    private val powerManager by lazy {
+        getSystemService(Context.POWER_SERVICE) as PowerManager
+    }
 
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var watchdogJob: Job? = null
+
+    @Volatile
     private var measureRegistered = false
+
+    @Volatile
     private var fallbackSensorRegistered = false
+
+    @Volatile
+    private var lastSampleElapsedMs = 0L
+
+    @Volatile
     private var lastUploadElapsedMs = 0L
 
     private val measureCallback = object : MeasureCallback {
@@ -89,6 +110,7 @@ class ActiveHeartRateService : Service() {
     }
 
     private fun handleFreshBpm(bpm: Int, measuredAtMs: Long, nowElapsed: Long) {
+        lastSampleElapsedMs = nowElapsed
         WatchPrefs.recordHeartRate(applicationContext, bpm, measuredAtMs)
         if (!WatchPrefs.state.value.sharingEnabled) return
 
@@ -134,8 +156,10 @@ class ActiveHeartRateService : Service() {
             return START_NOT_STICKY
         }
         WatchPrefs.setMode(WatchSensorMode.ACTIVE_FIVE_SECOND)
+        acquireBoundedWakeLock()
 
         if (!measureRegistered && !fallbackSensorRegistered) {
+            lastSampleElapsedMs = SystemClock.elapsedRealtime()
             scope.launch {
                 val supportsMeasure = runCatching {
                     val caps = measureClient.getCapabilitiesAsync().await()
@@ -146,26 +170,74 @@ class ActiveHeartRateService : Service() {
                     measureClient.registerMeasureCallback(DataType.HEART_RATE_BPM, measureCallback)
                     measureRegistered = true
                 } else {
-                    val hrSensor = sensorManager.getDefaultSensor(Sensor.TYPE_HEART_RATE)
-                    if (hrSensor != null) {
-                        sensorManager.registerListener(
-                            fallbackSensorListener,
-                            hrSensor,
-                            SensorManager.SENSOR_DELAY_NORMAL
-                        )
-                        fallbackSensorRegistered = true
-                    } else {
-                        WatchPrefs.recordSyncOutcome(
-                            applicationContext,
-                            "HR sensor unavailable",
-                            false
-                        )
-                    }
+                    registerHardwareSensorFallback()
                 }
             }
         }
 
+        startScreenOffWatchdog()
+
         return START_STICKY
+    }
+
+    /**
+     * Wear OS suspends `MeasureClient` callbacks ~1–2 min after the watch screen turns off.
+     * If samples stall for >12s while Active mode is running, attach direct `SensorManager`
+     * optical HR so ~5s streaming continues while the screen is dark.
+     */
+    private fun startScreenOffWatchdog() {
+        if (watchdogJob?.isActive == true) return
+        watchdogJob = scope.launch {
+            while (isActive) {
+                delay(10_000L)
+                val idleMs = SystemClock.elapsedRealtime() - lastSampleElapsedMs
+                if (!fallbackSensorRegistered && idleMs >= SCREEN_OFF_FALLBACK_IDLE_MS) {
+                    registerHardwareSensorFallback()
+                }
+            }
+        }
+    }
+
+    private fun registerHardwareSensorFallback() {
+        if (fallbackSensorRegistered) return
+        val hrSensor = sensorManager.getDefaultSensor(Sensor.TYPE_HEART_RATE)
+        if (hrSensor != null) {
+            val ok = sensorManager.registerListener(
+                fallbackSensorListener,
+                hrSensor,
+                SensorManager.SENSOR_DELAY_NORMAL,
+                mainHandler
+            )
+            fallbackSensorRegistered = ok
+        } else if (!measureRegistered) {
+            WatchPrefs.recordSyncOutcome(
+                applicationContext,
+                "HR sensor unavailable",
+                false
+            )
+        }
+    }
+
+    private fun acquireBoundedWakeLock() {
+        val existing = wakeLock
+        if (existing?.isHeld == true) return
+        val wl = powerManager.newWakeLock(
+            PowerManager.PARTIAL_WAKE_LOCK,
+            "pulse:ActiveHeartRateWakeLock"
+        ).apply {
+            setReferenceCounted(false)
+            acquire(MAX_ACTIVE_WAKELOCK_MS)
+        }
+        wakeLock = wl
+    }
+
+    private fun releaseWakeLock() {
+        runCatching {
+            if (wakeLock?.isHeld == true) {
+                wakeLock?.release()
+            }
+        }
+        wakeLock = null
     }
 
     private fun stopActiveStreaming() {
@@ -174,13 +246,15 @@ class ActiveHeartRateService : Service() {
             WatchPrefs.setMode(WatchSensorMode.OFF)
         }
         CoroutineScope(Dispatchers.IO).launch {
-            DirectVercelUploader.uploadLatest(applicationContext)
+            DirectVercelUploader.uploadLatest(applicationContext, force = true)
         }
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
     private fun unregisterSensors() {
+        watchdogJob?.cancel()
+        watchdogJob = null
         if (measureRegistered) {
             measureRegistered = false
             measureClient.unregisterMeasureCallbackAsync(DataType.HEART_RATE_BPM, measureCallback)
@@ -189,6 +263,7 @@ class ActiveHeartRateService : Service() {
             fallbackSensorRegistered = false
             sensorManager.unregisterListener(fallbackSensorListener)
         }
+        releaseWakeLock()
     }
 
     private fun ensureNotificationChannel() {
@@ -239,6 +314,8 @@ class ActiveHeartRateService : Service() {
         private const val CHANNEL_ID = "pulse_watch_direct_live"
         private const val NOTIFICATION_ID = 6101
         private const val TARGET_UPLOAD_INTERVAL_MS = 4_800L
+        private const val SCREEN_OFF_FALLBACK_IDLE_MS = 12_000L
+        private const val MAX_ACTIVE_WAKELOCK_MS = 60 * 60 * 1_000L // 60-min battery safety cap
 
         const val ACTION_START = "com.pulse.wear.START_ACTIVE"
         const val ACTION_STOP = "com.pulse.wear.STOP_ACTIVE"

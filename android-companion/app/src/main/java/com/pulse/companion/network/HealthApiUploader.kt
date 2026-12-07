@@ -31,6 +31,14 @@ class HealthApiUploader(private val context: Context) {
 
     companion object {
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+        private const val DEDUPE_HEARTBEAT_MS = 60_000L
+
+        @Volatile
+        private var lastUploadedPayload: String? = null
+
+        @Volatile
+        private var lastUploadedEpochMs: Long = 0L
+
         private val httpClient: OkHttpClient by lazy {
             OkHttpClient.Builder()
                 .connectTimeout(10, TimeUnit.SECONDS)
@@ -40,7 +48,7 @@ class HealthApiUploader(private val context: Context) {
         }
     }
 
-    suspend fun syncNow(): SyncOutcome = withContext(Dispatchers.IO) {
+    suspend fun syncNow(force: Boolean = false): SyncOutcome = withContext(Dispatchers.IO) {
         val baseUrl = prefs.apiBaseUrl
         val token = prefs.syncAuthToken
 
@@ -106,13 +114,22 @@ class HealthApiUploader(private val context: Context) {
             put("metrics", metricsJson)
         }
 
+        val payloadString = payloadJson.toString()
+        val nowCheckMs = System.currentTimeMillis()
+        if (!force &&
+            payloadString == lastUploadedPayload &&
+            nowCheckMs - lastUploadedEpochMs < DEDUPE_HEARTBEAT_MS
+        ) {
+            return@withContext SyncOutcome(true, prefs.serverStatusText, snapshot)
+        }
+
         val endpoint = "$baseUrl/api/health/update"
         val request = runCatching {
             Request.Builder()
                 .url(endpoint)
                 .header("Authorization", "Bearer $token")
                 .header("Content-Type", "application/json")
-                .post(payloadJson.toString().toRequestBody(JSON_MEDIA_TYPE))
+                .post(payloadString.toRequestBody(JSON_MEDIA_TYPE))
                 .build()
         }.getOrElse {
             val msg = "Invalid endpoint URL"
@@ -125,6 +142,8 @@ class HealthApiUploader(private val context: Context) {
                 when (response.code) {
                     200 -> {
                         val nowMs = System.currentTimeMillis()
+                        lastUploadedPayload = payloadString
+                        lastUploadedEpochMs = nowMs
                         prefs.lastSuccessfulSyncEpochMs = nowMs
                         val msg = if (sharingEnabled) {
                             "Connected (HTTP 200)"

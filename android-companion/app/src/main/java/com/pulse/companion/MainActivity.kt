@@ -128,7 +128,7 @@ private fun CompanionAppScreen(
 
     suspend fun triggerSync() {
         isSyncing = true
-        val result = uploader.syncNow()
+        val result = uploader.syncNow(force = true)
         if (result.snapshot != null) {
             healthSnapshot = result.snapshot
         } else {

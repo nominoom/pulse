@@ -72,7 +72,7 @@ class MainActivity : ComponentActivity() {
                             ActiveHeartRateService.stop(applicationContext)
                             PassiveHeartRateService.setEnabled(applicationContext, false)
                         }
-                        DirectVercelUploader.uploadLatest(applicationContext)
+                        DirectVercelUploader.uploadLatest(applicationContext, force = true)
                     },
                     onSelectMode = { mode ->
                         when (mode) {
@@ -93,11 +93,15 @@ class MainActivity : ComponentActivity() {
                     onToggleMetric = { key, enabled ->
                         WatchPrefs.setMetricEnabled(applicationContext, key, enabled)
                         if (WatchPrefs.state.value.sharingEnabled) {
-                            DirectVercelUploader.uploadLatest(applicationContext)
+                            DirectVercelUploader.uploadLatest(
+                                applicationContext,
+                                explicitToggleKey = key,
+                                force = true
+                            )
                         }
                     },
                     onManualSync = {
-                        DirectVercelUploader.uploadLatest(applicationContext)
+                        DirectVercelUploader.uploadLatest(applicationContext, force = true)
                     }
                 )
             }

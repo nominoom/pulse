@@ -34,7 +34,7 @@ export interface MetricSampleInput {
 export interface HealthUpdateInput {
   sharingEnabled: boolean;
   activeMode?: boolean;
-  allowedMetrics: AllowedMetricsConfig;
+  allowedMetrics: Partial<AllowedMetricsConfig>;
   metrics?: Partial<Record<MetricKey, MetricSampleInput>>;
 }
 

@@ -1,6 +1,7 @@
 package com.pulse.wear.network
 
 import android.content.Context
+import android.os.SystemClock
 import com.pulse.wear.data.WatchPrefs
 import com.pulse.wear.data.WatchSensorMode
 import kotlinx.coroutines.Dispatchers
@@ -16,11 +17,18 @@ import java.util.concurrent.TimeUnit
 /**
  * Uploads verified on-watch sensor measurements directly from the Pixel Watch
  * to `POST <VERCEL_URL>/api/health/update` over HTTPS (Wi-Fi / Bluetooth-tethered internet).
- * Requires zero Health Connect and zero phone companion app.
+ * Sends partial `allowedMetrics` so phone-only metrics (Sleep, RHR, HRV, SpO2) are never wiped.
  */
 object DirectVercelUploader {
 
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
+    private const val DEDUPE_HEARTBEAT_MS = 45_000L
+
+    @Volatile
+    private var lastSentBody: String? = null
+
+    @Volatile
+    private var lastSentElapsedMs: Long = 0L
 
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -30,7 +38,11 @@ object DirectVercelUploader {
             .build()
     }
 
-    suspend fun uploadLatest(context: Context): Boolean = withContext(Dispatchers.IO) {
+    suspend fun uploadLatest(
+        context: Context,
+        explicitToggleKey: String? = null,
+        force: Boolean = false
+    ): Boolean = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
         WatchPrefs.initialize(appCtx)
 
@@ -48,14 +60,15 @@ object DirectVercelUploader {
             return@withContext false
         }
 
+        // Only send flags for metrics managed on the watch so phone-only metrics aren't wiped.
         val allowedJson = JSONObject().apply {
             put("heartRate", snap.shareHeartRate)
-            put("restingHeartRate", false)
-            put("dailySteps", snap.shareDailySteps)
-            put("dailyCalories", snap.shareDailyCalories)
-            put("sleepDuration", false)
-            put("hrv", false)
-            put("spo2", false)
+            if (snap.shareDailySteps || explicitToggleKey == "dailySteps") {
+                put("dailySteps", snap.shareDailySteps)
+            }
+            if (snap.shareDailyCalories || explicitToggleKey == "dailyCalories") {
+                put("dailyCalories", snap.shareDailyCalories)
+            }
         }
 
         val metricsJson = JSONObject()
@@ -90,7 +103,7 @@ object DirectVercelUploader {
             }
         }
 
-        val bodyJson = JSONObject().apply {
+        val bodyString = JSONObject().apply {
             put("sharingEnabled", snap.sharingEnabled)
             put(
                 "activeMode",
@@ -98,6 +111,15 @@ object DirectVercelUploader {
             )
             put("allowedMetrics", allowedJson)
             put("metrics", metricsJson)
+        }.toString()
+
+        val nowElapsed = SystemClock.elapsedRealtime()
+        if (!force &&
+            explicitToggleKey == null &&
+            bodyString == lastSentBody &&
+            nowElapsed - lastSentElapsedMs < DEDUPE_HEARTBEAT_MS
+        ) {
+            return@withContext true
         }
 
         val request = runCatching {
@@ -105,7 +127,7 @@ object DirectVercelUploader {
                 .url("$baseUrl/api/health/update")
                 .header("Authorization", "Bearer $token")
                 .header("Content-Type", "application/json")
-                .post(bodyJson.toString().toRequestBody(JSON_MEDIA))
+                .post(bodyString.toRequestBody(JSON_MEDIA))
                 .build()
         }.getOrElse {
             WatchPrefs.recordSyncOutcome(appCtx, "Invalid Vercel URL", false)
@@ -116,6 +138,8 @@ object DirectVercelUploader {
             httpClient.newCall(request).execute().use { res ->
                 when (res.code) {
                     200 -> {
+                        lastSentBody = bodyString
+                        lastSentElapsedMs = nowElapsed
                         val label = if (snap.sharingEnabled) "Synced (HTTP 200)" else "Sharing off · Cleared"
                         WatchPrefs.recordSyncOutcome(appCtx, label, true)
                         true
