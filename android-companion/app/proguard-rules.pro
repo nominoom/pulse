@@ -1,0 +1,2 @@
+-keep class androidx.health.connect.client.** { *; }
+-dontwarn okhttp3.**

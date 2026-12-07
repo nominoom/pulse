@@ -25,28 +25,6 @@ const nextConfig = {
           },
         ],
       },
-      {
-        source: "/dashboard/:path*",
-        headers: [
-          {
-            key: "X-Frame-Options",
-            value: "DENY",
-          },
-          {
-            key: "Cache-Control",
-            value: "private, no-store, max-age=0",
-          },
-        ],
-      },
-      {
-        source: "/api/:path*",
-        headers: [
-          {
-            key: "Cache-Control",
-            value: "private, no-store, max-age=0",
-          },
-        ],
-      },
     ];
   },
 };

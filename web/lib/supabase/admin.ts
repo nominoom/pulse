@@ -1,35 +1,32 @@
-import { createClient } from "@supabase/supabase-js";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+
+let cachedAdminClient: SupabaseClient | null = null;
 
 /**
- * Server-only Supabase Service Role client.
- *
- * SECURITY:
- * - Never import this module into Client Components.
- * - Throws immediately if executed in a browser environment.
- * - Used exclusively by Vercel serverless API routes for hashed device-token
- *   authentication, single-use pairing claims, and retention compaction.
+ * Server-only Supabase client using SUPABASE_SERVICE_ROLE_KEY.
+ * Credentials never leave the Vercel serverless runtime.
  */
-export function createServiceRoleClient() {
-  if (typeof window !== "undefined") {
+export function getSupabaseAdmin(): SupabaseClient {
+  if (cachedAdminClient) {
+    return cachedAdminClient;
+  }
+
+  const supabaseUrl = (process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL)?.trim();
+  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+
+  if (!supabaseUrl || !serviceRoleKey) {
     throw new Error(
-      "SECURITY VIOLATION: Service-role Supabase client cannot be instantiated in browser code."
+      "Missing SUPABASE_URL (or NEXT_PUBLIC_SUPABASE_URL) or SUPABASE_SERVICE_ROLE_KEY environment variable."
     );
   }
 
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-
-  if (!url || !serviceRoleKey) {
-    throw new Error(
-      "Server configuration incomplete: NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required."
-    );
-  }
-
-  return createClient(url, serviceRoleKey, {
+  cachedAdminClient = createClient(supabaseUrl, serviceRoleKey, {
     auth: {
       persistSession: false,
       autoRefreshToken: false,
       detectSessionInUrl: false,
     },
   });
+
+  return cachedAdminClient;
 }

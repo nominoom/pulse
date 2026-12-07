@@ -4,21 +4,17 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val defaultApiUrl = (project.findProperty("PULSE_API_BASE_URL") as String?)
-    ?: "https://your-pulse-app.vercel.app"
-
 android {
-    namespace = "com.pulse.wear"
+    namespace = "com.pulse.companion.wear"
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.pulse.wear"
+        // Matches android-companion applicationId so Wear OS Data Layer pairs phone & watch APKs
+        applicationId = "com.pulse.companion"
         minSdk = 30 // Wear OS 3+ (Google Pixel Watch 1, 2, 3)
         targetSdk = 34
         versionCode = 200
-        versionName = "2.0.0"
-
-        buildConfigField("String", "DEFAULT_API_BASE_URL", "\"$defaultApiUrl\"")
+        versionName = "1.0.0"
     }
 
     buildTypes {
@@ -45,7 +41,6 @@ android {
 
     buildFeatures {
         compose = true
-        buildConfig = true
     }
 
     packaging {
@@ -64,22 +59,18 @@ dependencies {
     implementation("androidx.wear.compose:compose-foundation:1.4.0")
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.compose.ui:ui")
-    implementation("androidx.compose.ui:ui-tooling-preview")
 
     // Lifecycle & Coroutines
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
-    implementation("androidx.lifecycle:lifecycle-service:2.8.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-guava:1.9.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
 
-    // Android Health Services API (Google Pixel Watch sensor pipeline)
+    // Android Health Services API (MeasureClient + PassiveMonitoringClient)
     implementation("androidx.health:health-services-client:1.0.0")
     implementation("com.google.guava:guava:32.1.3-android")
 
-    // OkHttp for direct HTTPS communication with Vercel API routes
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
-
-    // EncryptedSharedPreferences for secure device token storage
-    implementation("androidx.security:security-crypto:1.1.0-alpha06")
+    // Wear OS Data Layer API (relays readings to paired Pixel phone; no direct internet needed)
+    implementation("com.google.android.gms:play-services-wearable:18.2.0")
 }

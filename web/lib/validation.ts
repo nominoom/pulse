@@ -1,64 +1,98 @@
 import { z } from "zod";
 
-export const createPairingCodeSchema = z.object({
-  deviceName: z
+const MAX_FUTURE_SKEW_MS = 2 * 60 * 1000; // 2 minutes clock skew tolerance
+const MAX_PAST_AGE_MS = 7 * 24 * 60 * 60 * 1000; // Reject timestamps older than 7 days
+
+function validSensorTimestamp(label: string) {
+  return z
     .string()
-    .trim()
-    .min(1, "Device name is required")
-    .max(60, "Device name must be 60 characters or less")
-    .default("Google Pixel Watch"),
-});
+    .datetime({ offset: true, message: `${label} must be an ISO-8601 timestamp with timezone` })
+    .refine(
+      (iso) => {
+        const ts = Date.parse(iso);
+        const now = Date.now();
+        return !Number.isNaN(ts) && ts <= now + MAX_FUTURE_SKEW_MS && ts >= now - MAX_PAST_AGE_MS;
+      },
+      { message: `${label} timestamp is out of acceptable clock bounds` }
+    );
+}
 
-export const claimPairingCodeSchema = z.object({
-  code: z
-    .string()
-    .trim()
-    .min(6, "Pairing code must be at least 6 characters")
-    .max(10, "Invalid pairing code"),
-  deviceName: z.string().trim().min(1).max(60).optional(),
-  deviceModel: z.string().trim().min(1).max(80).default("Google Pixel Watch"),
-  appVersion: z.string().trim().max(32).optional(),
-});
+const heartRateSampleSchema = z
+  .object({
+    value: z.number().int().min(25).max(250),
+    measuredAt: validSensorTimestamp("heartRate.measuredAt"),
+    source: z.enum(["health_connect", "wear_data_layer"]).optional(),
+  })
+  .strict();
 
-export const singleMeasurementSchema = z.object({
-  bpm: z.number().int().min(20).max(260),
-  recordedAt: z
-    .string()
-    .refine((val) => !Number.isNaN(Date.parse(val)), "Invalid ISO-8601 timestamp"),
-  accuracy: z
-    .enum(["high", "medium", "low", "unreliable", "unknown"])
-    .default("unknown"),
-});
+const restingHeartRateSampleSchema = z
+  .object({
+    value: z.number().int().min(25).max(220),
+    measuredAt: validSensorTimestamp("restingHeartRate.measuredAt"),
+  })
+  .strict();
 
-export const ingestBatchSchema = z.object({
-  measurements: z
-    .array(singleMeasurementSchema)
-    .min(1, "At least one measurement is required")
-    .max(250, "Maximum 250 measurements per batch"),
-  monitoringMode: z
-    .enum(["active", "passive", "high_frequency"])
-    .default("active"),
-  batteryLevel: z.number().int().min(0).max(100).nullable().optional(),
-  pendingBufferCount: z.number().int().min(0).max(100000).default(0),
-  clientSessionKey: z.string().trim().min(4).max(80).nullable().optional(),
-  sessionLabel: z.string().trim().max(80).nullable().optional(),
-  appVersion: z.string().trim().max(32).optional(),
-});
+const dailyStepsSampleSchema = z
+  .object({
+    value: z.number().int().min(0).max(250000),
+    measuredAt: validSensorTimestamp("dailySteps.measuredAt"),
+  })
+  .strict();
 
-export const updatePreferencesSchema = z.object({
-  displayName: z.string().trim().min(1).max(60).optional(),
-  restingHrBaseline: z.number().int().min(30).max(140).nullable().optional(),
-  maxHrEstimate: z.number().int().min(100).max(240).nullable().optional(),
-  uploadIntervalMs: z.number().int().min(1000).max(300000).optional(),
-  highFreqIntervalMs: z.number().int().min(1000).max(10000).optional(),
-  enableHighFreqMinutes: z.number().int().min(0).max(60).optional(),
-  retentionDays: z.number().int().min(1).max(30).optional(),
-  dailyRequestLimit: z.number().int().min(100).max(100000).optional(),
-  lowHrAlertBpm: z.number().int().min(25).max(100).optional(),
-  highHrAlertBpm: z.number().int().min(90).max(250).optional(),
-  obsOverlayEnabled: z.boolean().optional(),
-  rotateObsToken: z.boolean().optional(),
-  baymaxEnabled: z.boolean().optional(),
-  rotateBaymaxToken: z.boolean().optional(),
-  privacyAcknowledged: z.boolean().optional(),
-});
+const dailyCaloriesSampleSchema = z
+  .object({
+    value: z.number().int().min(0).max(30000),
+    measuredAt: validSensorTimestamp("dailyCalories.measuredAt"),
+  })
+  .strict();
+
+const sleepDurationSampleSchema = z
+  .object({
+    value: z.number().int().min(0).max(1440),
+    measuredAt: validSensorTimestamp("sleepDuration.measuredAt"),
+  })
+  .strict();
+
+const hrvSampleSchema = z
+  .object({
+    value: z.number().min(1).max(400),
+    measuredAt: validSensorTimestamp("hrv.measuredAt"),
+  })
+  .strict();
+
+const spo2SampleSchema = z
+  .object({
+    value: z.number().min(50).max(100),
+    measuredAt: validSensorTimestamp("spo2.measuredAt"),
+  })
+  .strict();
+
+export const healthUpdateSchema = z
+  .object({
+    sharingEnabled: z.boolean(),
+    activeMode: z.boolean().optional().default(false),
+    allowedMetrics: z
+      .object({
+        heartRate: z.boolean(),
+        restingHeartRate: z.boolean(),
+        dailySteps: z.boolean(),
+        dailyCalories: z.boolean(),
+        sleepDuration: z.boolean(),
+        hrv: z.boolean(),
+        spo2: z.boolean(),
+      })
+      .strict(),
+    metrics: z
+      .object({
+        heartRate: heartRateSampleSchema.optional(),
+        restingHeartRate: restingHeartRateSampleSchema.optional(),
+        dailySteps: dailyStepsSampleSchema.optional(),
+        dailyCalories: dailyCaloriesSampleSchema.optional(),
+        sleepDuration: sleepDurationSampleSchema.optional(),
+        hrv: hrvSampleSchema.optional(),
+        spo2: spo2SampleSchema.optional(),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
