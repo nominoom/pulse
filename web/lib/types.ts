@@ -5,7 +5,8 @@ export type MetricKey =
   | "dailyCalories"
   | "sleepDuration"
   | "hrv"
-  | "spo2";
+  | "spo2"
+  | "watchBattery";
 
 export type HeartRateSource = "health_connect" | "wear_data_layer";
 
@@ -23,6 +24,7 @@ export interface AllowedMetricsConfig {
   sleepDuration: boolean;
   hrv: boolean;
   spo2: boolean;
+  watchBattery: boolean;
 }
 
 export interface MetricSampleInput {
@@ -50,6 +52,7 @@ export interface StoredHealthSnapshotRow {
   share_sleep_duration: boolean;
   share_hrv: boolean;
   share_spo2: boolean;
+  share_watch_battery?: boolean;
 
   heart_rate_bpm: number | null;
   heart_rate_measured_at: string | null;
@@ -72,6 +75,9 @@ export interface StoredHealthSnapshotRow {
 
   spo2_percent: number | null;
   spo2_measured_at: string | null;
+
+  watch_battery_percent?: number | null;
+  watch_battery_measured_at?: string | null;
 
   latest_measured_at: string | null;
   synced_at: string | null;
@@ -101,5 +107,6 @@ export interface PublicHealthLatestResponse {
     sleepDuration?: PublicMetricReading;
     hrv?: PublicMetricReading;
     spo2?: PublicMetricReading;
+    watchBattery?: PublicMetricReading;
   } | null;
 }

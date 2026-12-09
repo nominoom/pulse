@@ -23,6 +23,7 @@ export function createEmptySnapshotRow(nowIso = new Date().toISOString()): Store
     share_sleep_duration: false,
     share_hrv: false,
     share_spo2: false,
+    share_watch_battery: false,
     heart_rate_bpm: null,
     heart_rate_measured_at: null,
     heart_rate_source: null,
@@ -38,12 +39,14 @@ export function createEmptySnapshotRow(nowIso = new Date().toISOString()): Store
     hrv_measured_at: null,
     spo2_percent: null,
     spo2_measured_at: null,
+    watch_battery_percent: null,
+    watch_battery_measured_at: null,
     latest_measured_at: null,
     synced_at: nowIso,
   };
 }
 
-function isOutdatedAgainstExisting(incomingIso: string, existingIso: string | null): boolean {
+function isOutdatedAgainstExisting(incomingIso: string, existingIso: string | null | undefined): boolean {
   if (!existingIso) return false;
   const incomingMs = Date.parse(incomingIso);
   const existingMs = Date.parse(existingIso);
@@ -52,7 +55,7 @@ function isOutdatedAgainstExisting(incomingIso: string, existingIso: string | nu
 }
 
 function computeLatestMeasuredAt(row: StoredHealthSnapshotRow): string | null {
-  const candidates: Array<string | null> = [
+  const candidates: Array<string | null | undefined> = [
     row.share_heart_rate ? row.heart_rate_measured_at : null,
     row.share_resting_heart_rate ? row.resting_heart_rate_measured_at : null,
     row.share_daily_steps ? row.daily_steps_measured_at : null,
@@ -60,6 +63,7 @@ function computeLatestMeasuredAt(row: StoredHealthSnapshotRow): string | null {
     row.share_sleep_duration ? row.sleep_measured_at : null,
     row.share_hrv ? row.hrv_measured_at : null,
     row.share_spo2 ? row.spo2_measured_at : null,
+    row.share_watch_battery ? row.watch_battery_measured_at : null,
   ];
 
   let latestMs = -1;
@@ -104,6 +108,8 @@ export function mergeHealthSnapshot(
     input.allowedMetrics.sleepDuration ?? base.share_sleep_duration;
   const shareHrv = input.allowedMetrics.hrv ?? base.share_hrv;
   const shareSpo2 = input.allowedMetrics.spo2 ?? base.share_spo2;
+  const shareWatchBattery =
+    input.allowedMetrics.watchBattery ?? Boolean(base.share_watch_battery);
 
   // Sharing kill switch: remove all publicly stored statistics immediately.
   if (!input.sharingEnabled) {
@@ -118,6 +124,7 @@ export function mergeHealthSnapshot(
       share_sleep_duration: shareSleepDuration,
       share_hrv: shareHrv,
       share_spo2: shareSpo2,
+      share_watch_battery: shareWatchBattery,
       synced_at: nowIso,
     };
     const changed =
@@ -145,6 +152,7 @@ export function mergeHealthSnapshot(
     share_sleep_duration: shareSleepDuration,
     share_hrv: shareHrv,
     share_spo2: shareSpo2,
+    share_watch_battery: shareWatchBattery,
     synced_at: nowIso,
   };
 
@@ -252,6 +260,20 @@ export function mergeHealthSnapshot(
     }
   }
 
+  // 8. Watch battery percentage
+  if (!shareWatchBattery) {
+    nextRow.watch_battery_percent = null;
+    nextRow.watch_battery_measured_at = null;
+  } else if (m.watchBattery) {
+    if (isOutdatedAgainstExisting(m.watchBattery.measuredAt, base.watch_battery_measured_at)) {
+      rejectedOutdated.push("watchBattery");
+    } else {
+      nextRow.watch_battery_percent = m.watchBattery.value;
+      nextRow.watch_battery_measured_at = new Date(m.watchBattery.measuredAt).toISOString();
+      acceptedMetrics.push("watchBattery");
+    }
+  }
+
   nextRow.latest_measured_at = computeLatestMeasuredAt(nextRow);
 
   const hasMeaningfulChange =
@@ -265,6 +287,7 @@ export function mergeHealthSnapshot(
     existing.share_sleep_duration !== nextRow.share_sleep_duration ||
     existing.share_hrv !== nextRow.share_hrv ||
     existing.share_spo2 !== nextRow.share_spo2 ||
+    Boolean(existing.share_watch_battery) !== Boolean(nextRow.share_watch_battery) ||
     existing.heart_rate_bpm !== nextRow.heart_rate_bpm ||
     existing.heart_rate_measured_at !== nextRow.heart_rate_measured_at ||
     existing.heart_rate_source !== nextRow.heart_rate_source ||
@@ -279,7 +302,9 @@ export function mergeHealthSnapshot(
     Number(existing.hrv_rmssd_ms ?? -1) !== Number(nextRow.hrv_rmssd_ms ?? -1) ||
     existing.hrv_measured_at !== nextRow.hrv_measured_at ||
     Number(existing.spo2_percent ?? -1) !== Number(nextRow.spo2_percent ?? -1) ||
-    existing.spo2_measured_at !== nextRow.spo2_measured_at;
+    existing.spo2_measured_at !== nextRow.spo2_measured_at ||
+    (existing.watch_battery_percent ?? null) !== (nextRow.watch_battery_percent ?? null) ||
+    (existing.watch_battery_measured_at ?? null) !== (nextRow.watch_battery_measured_at ?? null);
 
   return {
     nextRow,
@@ -290,15 +315,15 @@ export function mergeHealthSnapshot(
 }
 
 function buildPublicMetric(
-  value: number | null,
-  measuredAt: string | null,
-  enabled: boolean,
+  value: number | null | undefined,
+  measuredAt: string | null | undefined,
+  enabled: boolean | undefined,
   unit: string,
   outdatedThresholdSeconds: number,
   nowMs: number,
   source?: "health_connect" | "wear_data_layer" | null
 ): PublicMetricReading | undefined {
-  if (!enabled || value === null || !measuredAt) {
+  if (!enabled || value === null || value === undefined || !measuredAt) {
     return undefined;
   }
   const measuredMs = Date.parse(measuredAt);
@@ -398,6 +423,14 @@ export function toPublicHealthResponse(
     DAILY_METRIC_OUTDATED_SECONDS,
     nowMs
   );
+  const watchBattery = buildPublicMetric(
+    row.watch_battery_percent,
+    row.watch_battery_measured_at,
+    row.share_watch_battery,
+    "%",
+    DELAYED_THRESHOLD_SECONDS,
+    nowMs
+  );
 
   const metricsObj: NonNullable<PublicHealthLatestResponse["metrics"]> = {};
   if (heartRate) metricsObj.heartRate = heartRate;
@@ -407,6 +440,7 @@ export function toPublicHealthResponse(
   if (sleepDuration) metricsObj.sleepDuration = sleepDuration;
   if (hrv) metricsObj.hrv = hrv;
   if (spo2) metricsObj.spo2 = spo2;
+  if (watchBattery) metricsObj.watchBattery = watchBattery;
 
   const hasAnyMetric = Object.keys(metricsObj).length > 0;
   const primaryMeasuredAt = heartRate?.measuredAt ?? computeLatestMeasuredAt(row);
@@ -447,11 +481,13 @@ export function toPublicHealthResponse(
 
 export function computePublicPayloadEtag(payload: PublicHealthLatestResponse): string {
   const hrVal = payload.metrics?.heartRate?.value ?? "none";
+  const batVal = payload.metrics?.watchBattery?.value ?? "none";
   const parts = [
     payload.sharingEnabled ? "1" : "0",
     payload.activeMode ? "1" : "0",
     payload.status,
     hrVal,
+    batVal,
     payload.measuredAt ?? "0",
     payload.syncedAt ?? "0",
   ].join(":");

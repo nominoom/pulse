@@ -295,6 +295,18 @@ private fun DirectWatchScreen(
 
         item {
             ToggleChip(
+                checked = state.shareWatchBattery,
+                onCheckedChange = { next -> scope.launch { onToggleMetric("watchBattery", next) } },
+                label = {
+                    Text(state.latestBatteryPercent?.let { "Battery ($it%)" } ?: "Watch Battery")
+                },
+                toggleControl = { Switch(checked = state.shareWatchBattery) },
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        item {
+            ToggleChip(
                 checked = state.shareDailySteps,
                 onCheckedChange = { next -> scope.launch { onToggleMetric("dailySteps", next) } },
                 label = {

@@ -67,6 +67,13 @@ const spo2SampleSchema = z
   })
   .strict();
 
+const watchBatterySampleSchema = z
+  .object({
+    value: z.number().int().min(0).max(100),
+    measuredAt: validSensorTimestamp("watchBattery.measuredAt"),
+  })
+  .strict();
+
 export const healthUpdateSchema = z
   .object({
     sharingEnabled: z.boolean(),
@@ -80,6 +87,7 @@ export const healthUpdateSchema = z
         sleepDuration: z.boolean().optional(),
         hrv: z.boolean().optional(),
         spo2: z.boolean().optional(),
+        watchBattery: z.boolean().optional(),
       })
       .strict(),
     metrics: z
@@ -91,6 +99,7 @@ export const healthUpdateSchema = z
         sleepDuration: sleepDurationSampleSchema.optional(),
         hrv: hrvSampleSchema.optional(),
         spo2: spo2SampleSchema.optional(),
+        watchBattery: watchBatterySampleSchema.optional(),
       })
       .strict()
       .optional(),

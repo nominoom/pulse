@@ -17,6 +17,7 @@ create table if not exists public.public_health_snapshot (
   share_sleep_duration boolean not null default false,
   share_hrv boolean not null default false,
   share_spo2 boolean not null default false,
+  share_watch_battery boolean not null default true,
 
   -- Latest approved values & actual sensor measurement timestamps
   heart_rate_bpm integer check (heart_rate_bpm is null or (heart_rate_bpm between 25 and 250)),
@@ -40,6 +41,9 @@ create table if not exists public.public_health_snapshot (
 
   spo2_percent numeric(5, 2) check (spo2_percent is null or (spo2_percent between 50 and 100)),
   spo2_measured_at timestamptz,
+
+  watch_battery_percent integer check (watch_battery_percent is null or (watch_battery_percent between 0 and 100)),
+  watch_battery_measured_at timestamptz,
 
   latest_measured_at timestamptz,
   synced_at timestamptz not null default now()

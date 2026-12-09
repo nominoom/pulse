@@ -45,6 +45,7 @@ object DirectVercelUploader {
     ): Boolean = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
         WatchPrefs.initialize(appCtx)
+        WatchPrefs.refreshWatchBattery(appCtx, forceTimestamp = force)
 
         val baseUrl = WatchPrefs.getApiBaseUrl(appCtx)
         val token = WatchPrefs.getSyncToken(appCtx)
@@ -68,6 +69,9 @@ object DirectVercelUploader {
             }
             if (snap.shareDailyCalories || explicitToggleKey == "dailyCalories") {
                 put("dailyCalories", snap.shareDailyCalories)
+            }
+            if (snap.shareWatchBattery || explicitToggleKey == "watchBattery") {
+                put("watchBattery", snap.shareWatchBattery)
             }
         }
 
@@ -98,6 +102,15 @@ object DirectVercelUploader {
                     JSONObject().apply {
                         put("value", snap.latestCaloriesKcal)
                         put("measuredAt", Instant.ofEpochMilli(snap.latestCaloriesTimeMs).toString())
+                    }
+                )
+            }
+            if (snap.shareWatchBattery && snap.latestBatteryPercent != null && snap.latestBatteryTimeMs > 0L) {
+                metricsJson.put(
+                    "watchBattery",
+                    JSONObject().apply {
+                        put("value", snap.latestBatteryPercent)
+                        put("measuredAt", Instant.ofEpochMilli(snap.latestBatteryTimeMs).toString())
                     }
                 )
             }

@@ -78,9 +78,23 @@ export async function POST(request: Request) {
     const shouldWrite = hasMeaningfulChange || heartbeatDue;
 
     if (shouldWrite) {
-      const { error: upsertError } = await supabase
+      let { error: upsertError } = await supabase
         .from("public_health_snapshot")
         .upsert(nextRow, { onConflict: "id" });
+
+      // Graceful backward compatibility if the watch_battery_* migration has not been run yet
+      if (upsertError && upsertError.message?.includes("watch_battery")) {
+        const {
+          share_watch_battery: _swb,
+          watch_battery_percent: _wbp,
+          watch_battery_measured_at: _wbma,
+          ...legacyRow
+        } = nextRow;
+        const retry = await supabase
+          .from("public_health_snapshot")
+          .upsert(legacyRow, { onConflict: "id" });
+        upsertError = retry.error;
+      }
 
       if (upsertError) {
         return NextResponse.json(

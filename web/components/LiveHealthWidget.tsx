@@ -371,6 +371,15 @@ export function LiveHealthWidget({
       isOutdated: metrics.spo2.isOutdated,
     });
   }
+  if (metrics?.watchBattery) {
+    secondaryStats.push({
+      key: "watchBattery",
+      label: "Watch Battery",
+      display: `${metrics.watchBattery.value}%`,
+      measuredAt: metrics.watchBattery.measuredAt,
+      isOutdated: metrics.watchBattery.isOutdated,
+    });
+  }
 
   return (
     <section

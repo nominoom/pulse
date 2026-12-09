@@ -283,6 +283,58 @@ describe("Snapshot merging, outdated rejection, and kill switch", () => {
     );
     expect(duplicate.hasMeaningfulChange).toBe(false);
   });
+
+  it("supports watchBattery percentage, toggle disabling, and ETag differentiation", () => {
+    const measuredAt = "2026-12-09T05:00:00.000Z";
+    const now = new Date("2026-12-09T05:00:04.000Z");
+
+    const withBattery = mergeHealthSnapshot(
+      null,
+      {
+        sharingEnabled: true,
+        activeMode: true,
+        allowedMetrics: { heartRate: true, watchBattery: true },
+        metrics: {
+          heartRate: { value: 76, measuredAt, source: "wear_data_layer" },
+          watchBattery: { value: 84, measuredAt },
+        },
+      },
+      now
+    );
+
+    expect(withBattery.acceptedMetrics).toEqual(["heartRate", "watchBattery"]);
+    const pub84 = toPublicHealthResponse(withBattery.nextRow, now);
+    expect(pub84.metrics?.watchBattery?.value).toBe(84);
+
+    const lowerBattery = mergeHealthSnapshot(
+      withBattery.nextRow,
+      {
+        sharingEnabled: true,
+        activeMode: true,
+        allowedMetrics: { heartRate: true, watchBattery: true },
+        metrics: {
+          watchBattery: { value: 83, measuredAt: "2026-12-09T05:01:00.000Z" },
+        },
+      },
+      new Date("2026-12-09T05:01:02.000Z")
+    );
+    const pub83 = toPublicHealthResponse(lowerBattery.nextRow, new Date("2026-12-09T05:01:02.000Z"));
+    expect(computePublicPayloadEtag(pub84)).not.toBe(computePublicPayloadEtag(pub83));
+
+    const disabledBattery = mergeHealthSnapshot(
+      lowerBattery.nextRow,
+      {
+        sharingEnabled: true,
+        allowedMetrics: { watchBattery: false },
+      },
+      new Date("2026-12-09T05:01:05.000Z")
+    );
+    expect(disabledBattery.nextRow.watch_battery_percent).toBeNull();
+    expect(
+      toPublicHealthResponse(disabledBattery.nextRow, new Date("2026-12-09T05:01:05.000Z"))
+        .metrics?.watchBattery
+    ).toBeUndefined();
+  });
 });
 
 describe("Doctor-style heart-rate reassurance", () => {
